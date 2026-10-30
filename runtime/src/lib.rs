@@ -269,6 +269,12 @@ pub unsafe extern "C" fn gba_link_fb(l: *const gba_core::link::Link, i: usize) -
     (&(*l).machines)[i].bus.framebuffer.as_ptr()
 }
 
+/// 1 while the game, not linked, is in multiplayer mode looking for a cable (multiboot excluded).
+#[no_mangle]
+pub unsafe extern "C" fn gba_link_seeking(m: *const Machine) -> i32 {
+    (*m).bus.sio_seeking() as i32
+}
+
 /// Unlink: the machines keep running alone, free each with gba_free.
 #[no_mangle]
 pub unsafe extern "C" fn gba_link_free(l: *mut gba_core::link::Link) {

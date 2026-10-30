@@ -25,8 +25,9 @@ enum { MENU_NONE, MENU_CLOSED, MENU_RESET, MENU_QUIT, MENU_SAVE_STATE, MENU_LOAD
 // Cartridge extras, as gba_hw(): which sensor rows OPTIONS shows.
 enum { HW_CLOCK = 1, HW_LIGHT = 2, HW_GYRO = 4, HW_RUMBLE = 8, HW_TILT = 16 };
 
-// slots_used: bit n set = state slot n (1..3) has a file.
-void menu_open(int slots_used, unsigned hw);
+// slots_used: bit n set = state slot n (1..3) has a file. multi: opens on MULTI with PLAYERS at 2 (a game
+// looking for the link cable).
+void menu_open(int slots_used, unsigned hw, int multi);
 // The state slot (1..3) for MENU_SAVE_STATE / MENU_LOAD_STATE.
 int menu_slot(void);
 // The CHEATS tab shows "UPDATE FROM THE INTERNET" when the title knows its libretro cheat file.

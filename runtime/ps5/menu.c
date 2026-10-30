@@ -143,8 +143,9 @@ static unsigned cart_hw;
 
 int menu_slot(void) { return slot; }
 
-void menu_open(int slots_used, unsigned hw) {
+void menu_open(int slots_used, unsigned hw, int multi) {
   slots = slots_used;
+  if (multi) tab = TAB_MULTI, tab_sel[tab] = 0;
   cart_hw = hw;
   open_ = 1;
   picking = 0;
@@ -153,7 +154,7 @@ void menu_open(int slots_used, unsigned hw) {
   prev_buttons = ~0u;  // ignore the buttons that opened it until they're let go
   held_frames = 0;
   status[0] = 0;
-  want = players;
+  want = multi && players == 1 ? 2 : players;
 }
 
 int menu_is_open(void) { return open_; }

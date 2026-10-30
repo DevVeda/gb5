@@ -169,7 +169,9 @@ The header says whether RetroAchievements runs in hardcore or casual.
   **Player N** row per new player opens the list of games: this one or any other GB5 title on the console
   (Ruby with Emerald, say), played from their own save in that title. **Apply** joins them by the link
   cable (trades, battles, races): 2 players side by side, 3-4 in a 2×2 grid. Load state and rewind are off
-  while linked. Back with **1** and Apply.
+  while linked. Back with **1** and Apply. When a game looks for the cable for a second (the Cable Club,
+  say), the menu opens here by itself with 2 players picked; closed, it waits until the game stops looking.
+  Single-pak play (one cartridge for everyone) doesn't open it: every player needs their own game.
   **Sound** picks who hears what: **TV + pads** (player 1 on the TV, every other player their own game on
   their controller's speaker, or headphones in its jack), **TV only** (player 1), or **Pads only** (each
   player on their controller; the TV stays free for music the PS5 plays in the background). Headphones in
@@ -489,7 +491,9 @@ sigue donde lo dejaste. La cabecera dice si RetroAchievements va en hardcore o c
   fila **Jugador N** por cada jugador nuevo abre la lista de juegos: este u otro título de GB5 de la consola
   (Ruby con Emerald, por ejemplo), con su propia partida de ese título. **Aplicar** los une por el cable link
   (intercambios, combates, carreras): 2 jugadores lado a lado, 3-4 en una cuadrícula de 2×2. Cargar estado y
-  rebobinar no van mientras están conectados. Se vuelve con **1** y Aplicar.
+  rebobinar no van mientras están conectados. Se vuelve con **1** y Aplicar. Cuando un juego busca el cable
+  durante un segundo (el Club de cable, por ejemplo), el menú se abre solo aquí con 2 jugadores elegidos; si se
+  cierra, espera a que el juego deje de buscarlo. El modo de un solo cartucho no lo abre: cada jugador necesita su juego.
   **Sonido** elige quién oye qué: **TV + mandos** (el jugador 1 en la TV y cada uno de los demás su partida en
   el altavoz de su mando, o en los auriculares conectados a él), **Solo TV** (el jugador 1) o **Solo mandos**
   (cada uno en su mando; la TV queda libre para música que la PS5 reproduzca de fondo). Unos auriculares en

@@ -42,6 +42,7 @@ void *gba_link_new(void *const *ms, size_t n);  // link cable: the machines run 
 void gba_link_frame(void *l, const uint16_t *keys);
 const uint16_t *gba_link_fb(const void *l, size_t i);
 void gba_link_free(void *l);  // unlinks; the machines stay
+int gba_link_seeking(const void *m);  // 1: alone in multiplayer mode, the game wants a cable
 
 typedef struct { void *data, *metadata, *reserved0, *reserved1; } VideoBuffer;
 typedef struct { uint8_t reserved[80]; } VideoAttribute;
@@ -546,6 +547,7 @@ static void user_files(int32_t user) {
 // ---------------- PLAYERS 2-4: more GBAs on the link cable, each another PS5 user's controller and save ----------------
 static void *ms[MAX_PLAYERS], *link_;  // ms[0] is player 1's machine; link_ is set while np > 1
 static int np = 1;                        // players
+static int seek, idle, seek_armed = 1;    // frames the game has looked for a cable / not; MULTI may open by itself
 static int pads[MAX_PLAYERS] = {-1, -1, -1, -1};  // [0] unused: player 1 is `pad`
 static int32_t users[MAX_PLAYERS];
 static struct pad_sample last_pads[MAX_PLAYERS];
@@ -772,7 +774,15 @@ int main(void) {
       }
       if (!fb) continue;  // restored: run a frame first
     }
-    if (fb && !menu_is_open() && (b & (PAD_L2 | PAD_R2)) == (PAD_L2 | PAD_R2)) { menu_open(states_present(), hw); rumble(0); }
+    // A game looking for the link cable for 1 s opens MULTI. Closed without linking, or linked, it opens again
+    // only once the game has left multiplayer mode for 3 s (out of the Cable Club, say).
+    if (fb && !menu_is_open()) {
+      if (np > 1) seek_armed = 0;
+      if (np == 1 && gba_link_seeking(m)) idle = 0, seek++;
+      else if (++idle >= 180) seek = 0, seek_armed = 1;
+      if (seek_armed && seek >= 60) { seek_armed = 0; say("link: the game looks for a cable, MULTI opens"); menu_open(states_present(), hw, 1); rumble(0); }
+    }
+    if (fb && !menu_is_open() && (b & (PAD_L2 | PAD_R2)) == (PAD_L2 | PAD_R2)) { if (seek) seek_armed = 0; menu_open(states_present(), hw, 0); rumble(0); }
     if (menu_is_open()) {  // paused: the game doesn't run, the menu draws over its last frame
       struct settings before = st;
       int act = menu_input(b, &st);

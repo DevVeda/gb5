@@ -27,11 +27,20 @@ pub struct Sio {
     /// Master only: clock at which it started a transfer, picked up by `Link`.
     pub started: Option<u64>,
     pub busy: bool,
+    /// Real BIOS: the CPU has run code outside it. Its boot intro sits in multiplayer mode too,
+    /// listening for multiboot.
+    pub(crate) left_bios: bool,
 }
 
 impl MemMap {
     pub(crate) fn sio_multi(&self) -> bool {
         self.io[0x135] & 0x80 == 0 && self.io[0x129] & 0x30 == 0x20
+    }
+
+    /// Not linked and in multiplayer mode: the game is looking for a cable. The BIOS intro and the
+    /// multiboot handshake (0x62xx, single-pak play) don't count: every GB5 player runs its own cartridge.
+    pub fn sio_seeking(&self) -> bool {
+        (!self.real_bios || self.sio.left_bios) && self.sio.player.is_none() && self.sio_multi() && self.io[0x12B] != 0x62
     }
 
     /// After a SIOCNT byte write: a linked master's start bit begins a transfer. Checked on both
@@ -193,6 +202,12 @@ mod tests {
         m.bus.write16(0x0400_0128, 0x6083);
         assert_eq!(m.bus.read16(0x0400_0128), 0x6083);
         assert_eq!(m.bus.sio.started, None);
+        assert!(m.bus.sio_seeking());
+        m.bus.write16(0x0400_012A, 0x6200); // multiboot handshake
+        assert!(!m.bus.sio_seeking());
+        m.bus.write16(0x0400_0128, 0x0003); // normal mode
+        m.bus.write16(0x0400_012A, 1);
+        assert!(!m.bus.sio_seeking());
     }
 
     #[test]

@@ -204,7 +204,7 @@ DEPLOY means `bash runtime/build.sh`, then `python3 gb5.py update-all --host <IP
   (needs DEPLOY + new RA Hub); in-game indicators, leaderboards and the offline queue (tested on the Mac
   against a fake RA Hub only). Veda Menu → MULTI > PLAYERS 1-4, a PLAYER n row per new one opening the game list, APPLY (link cable; each extra player is another signed-in
   user's pad, any installed GB5 title from /data/homebrew with that user's save in that title; 2 side by side
-  ×4, 3-4 in a 2×2 grid ×3; log.txt gets "players N ... ms per frame" once a second). Sound: MULTI > SOUND
+  ×4, 3-4 in a 2×2 grid ×3; log.txt gets "players N ... ms per frame" once a second). A game alone in multiplayer SIO mode for 1 s (`gba_link_seeking`; not the real BIOS intro, which listens for multiboot, nor the 0x62xx handshake) opens the menu on MULTI with PLAYERS at 2; it rearms after 3 s out of that mode. Sound: MULTI > SOUND
   (`mpaudio`, Settings `mp_audio`, `--mp-audio`): TV + pads / TV only / pads only. Each player's controller is a
   PADSPK port (type 4, mono, opened at volume 0 so ours is set to 0 dB); PERSONAL (type 3) opens but never routes.
   Headphones in any controller also take the main port (PS5 setting). The main port always runs: it paces the game:

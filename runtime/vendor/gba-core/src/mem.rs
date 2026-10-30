@@ -1558,6 +1558,7 @@ impl Bus for MemMap {
         let pc = key & !1;
         let in_bios = pc < 0x4000;
         self.pc_in_bios = in_bios;
+        self.sio.left_bios |= !in_bios;
         if in_bios {
             // Hardware: the protection value is the last opcode the CPU
             // *fetched* from the BIOS — the pipeline prefetch, two
