@@ -13,6 +13,8 @@ void ra_start(const void *machine, const uint8_t *rom, size_t len, int hardcore,
 void ra_lb_popups(int on);
 // The player switched mode in OPTIONS. Turning it on: the caller resets the game (then ra_reset).
 void ra_set_hardcore(int on);
+const char *ra_user(void);
+int ra_game(const char **title, const char **badge);  // the game RA identified; 0 = none  // the RetroAchievements user signed in through Veda Hub, "" if none
 // Once per emulated frame.
 void ra_frame(void);
 // The in-game indicators (challenges, leaderboard trackers, measured progress) to draw bottom right:

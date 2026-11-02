@@ -23,7 +23,8 @@ if [[ ${1:-} != --in-docker ]]; then
     # GB5's version for RetroAchievements' User-Agent: the last tag (v0.2.1 -> 0.2.1)
     ver=$(git -C "$here" describe --tags --abbrev=0 2>/dev/null || echo 0.0.0)
     core=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/vendor/gba-core/Cargo.toml" | head -n 1)  # the core's version, same UA
-    exec docker run --rm --platform linux/amd64 -e GB5_VERSION="${ver#v}" -e CORE_VERSION="${core:-0.0.0}" -v "$ps5gpu:/work" -v "$here:/rt" -w /rt "${IMAGE:-ps5title}" \
+    sameboy=$(sed -n 's/^VERSION := //p' "$here/vendor/sameboy/version.mk")  # the Game Boy core's, same UA
+    exec docker run --rm --platform linux/amd64 -e GB5_VERSION="${ver#v}" -e CORE_VERSION="${core:-0.0.0}" -e SAMEBOY_VERSION="${sameboy:-0.0.0}" -v "$ps5gpu:/work" -v "$here:/rt" -w /rt "${IMAGE:-ps5title}" \
         bash /rt/build.sh --in-docker
 fi
 
@@ -38,11 +39,18 @@ mkdir -p "$work" "$out/sce_module"
 cc() { PS5_PAYLOAD_SDK="$sdk" sh "$vulkan/tooling/prospero-clang18" "$@"; }
 
 rc=/rt/vendor/rcheevos
+sb=/rt/vendor/sameboy  # Game Boy / Game Boy Color: libretro's source list and switches
+sb_flags="-Dtime=gb5_time -DGB_INTERNAL -DGB_DISABLE_DEBUGGER -DGB_DISABLE_REWIND -D_GNU_SOURCE -DGB_VERSION=\"${SAMEBOY_VERSION:-0.0.0}\""
 objs=()
-for src in /rt/ps5/main.c /rt/ps5/ra.c /rt/ps5/card.c /rt/ps5/menu.c /rt/ps5/cheats.c /rt/ps5/rewind.c $rc/src/*.c $rc/src/rapi/*.c $rc/src/rcheevos/*.c $rc/src/rhash/md5.c; do
+for src in /rt/ps5/main.c /rt/ps5/ra.c /rt/ps5/card.c /rt/ps5/menu.c /rt/ps5/cheats.c /rt/ps5/rewind.c /rt/ps5/gb.c /rt/ps5/net.c /rt/ps5/netplay.c $rc/src/*.c $rc/src/rapi/*.c $rc/src/rcheevos/*.c $rc/src/rhash/md5.c \
+           $sb/Core/{gb,sgb,apu,memory,mbc,timing,display,camera,sm83_cpu,joypad,save_state,random,rumble,cheats}.c; do
     obj="$work/obj/$(basename "$(dirname "$src")")_$(basename "$src" .c).o"
     mkdir -p "$work/obj"
-    case $src in /rt/ps5/*) warn="-Wall -Wno-unused-function -DGB5_VERSION=\"${GB5_VERSION:-0.0.0}\" -DCORE_VERSION=\"${CORE_VERSION:-0.0.0}\"" ;; *) warn=-w ;; esac  # vendored code: no warnings
+    case $src in
+        /rt/ps5/*) warn="-Wall -Wno-unused-function -DGB5_VERSION=\"${GB5_VERSION:-0.0.0}\" -DCORE_VERSION=\"${CORE_VERSION:-0.0.0}\" -I$sb/Core -DGB_VERSION=\"${SAMEBOY_VERSION:-0.0.0}\" -DBOOT_ROM=\"$sb/BootROMs/cgb_boot.bin\"" ;;
+        $sb/*) warn="-w $sb_flags" ;;
+        *) warn=-w ;;  # vendored code: no warnings
+    esac
     cc -std=gnu11 -O2 $warn -I"$rc/include" -I"$rc/src" -I/rt/vendor/stb -c "$src" -o "$obj"
     objs+=("$obj")
 done

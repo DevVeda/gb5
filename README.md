@@ -10,20 +10,24 @@
 
 ## English
 
-Turns a Game Boy Advance ROM into a **native PS5 title** (jailbroken console), with its own icon,
-background and name on the home screen. The game runs on the core of
-[gba-recomp](https://github.com/JRickey/gba-recomp) (`gba-core`), and comes with:
+Turns a Game Boy Advance, Game Boy or Game Boy Color ROM into a **native PS5 title** (jailbroken console),
+with its own icon, background and name on the home screen. GBA games run on the core of
+[gba-recomp](https://github.com/JRickey/gba-recomp) (`gba-core`); Game Boy and Game Boy Color games on
+[SameBoy](https://github.com/LIJI32/SameBoy), as on a Game Boy Color (original Game Boy games get its colour
+palettes, or run on a real Game Boy with its boot ROM). They come with the features below:
 
 - **RetroAchievements** through [RA Hub](#ra-en): a notice when it connects, a PS5-trophy-style toast
   for each unlock and the achievement list in the menu.
 - **Veda Menu** (previously GB5 Menu) on **L2 + R2**: tabs for save states, link-cable multiplayer, achievements, cheats and options.
 - **Rewind** on **L3**: the last 2 minutes, with thumbnails.
-- **Cheats** from [libretro-database](https://github.com/libretro/libretro-database) (CodeBreaker),
-  updatable from the console itself.
+- **Cheats** from [libretro-database](https://github.com/libretro/libretro-database): CodeBreaker for GBA,
+  GameShark and Game Genie for Game Boy / Game Boy Color; both updatable from the console itself.
 - **Cartridge hardware** on the DualSense: gyro (turn the controller), tilt, rumble and the solar
   sensor (the touchpad).
 - **Artwork** from [SteamGridDB](https://www.steamgriddb.com), or your own.
-- Optional **real BIOS** (yours): the GBA boot intro.
+- Optional **real BIOS** (yours): the GBA boot intro. For Game Boy, put `bios/gbc_bios.bin` (2304 bytes) and/or
+  `bios/gb_bios.bin` (256 bytes): colour games boot with the GBC one, original Game Boy games with the Game Boy one
+  (and then run on a Game Boy: green with LCD colours on, grey off). Without them, SameBoy's free GBC intro.
 - Cartridge saves in every format (SRAM, Flash 64/128 KB, EEPROM) and the real-time clock (RTC).
 
 Use it from the terminal (`gb5.py`) or from a local web page that previews the PS5 home screen.
@@ -137,8 +141,8 @@ Pick the ROM, artwork (yours or SteamGridDB's), music and save; see how it will
 look on the PS5 home screen and which cheats it gets; then **Create and download .zip** (the title folder, to copy
 yourself) or upload it straight to the console. The
 **Update all games on the PS5** button does what `update-all` does. The **Settings** tab holds the
-Veda Menu options every game starts with, the GBA BIOS (saved as `bios/gba_bios.bin`) and your
-SteamGridDB API key.
+Veda Menu options every game starts with, the GBA BIOS (saved as `bios/gba_bios.bin`), the Game Boy /
+Game Boy Color boot ROMs (`bios/gb_bios.bin`, `bios/gbc_bios.bin`) and your SteamGridDB API key.
 
 #### The title ID
 
@@ -146,6 +150,7 @@ A PS5 wants 4 letters + 5 digits. It's `GBA` + the region letter of the cartridg
 rest of the code and the revision in the digits: Pokémon Emerald USA (`BPEE`) is `GBAE05350`. It's
 unique per game and version, so building again replaces the same icon. Codes with digits (Boktai
 `U3IE`) go to the 88000–99999 range; no code (homebrew): `GBAX` + a number taken from the ROM.
+Game Boy cartridges have no game code: `GBC` + `J` (Japan) or `E` (elsewhere) + a number taken from the ROM.
 
 ### In the game
 
@@ -172,6 +177,13 @@ The header says whether RetroAchievements runs in hardcore or casual.
   while linked. Back with **1** and Apply. When a game looks for the cable for a second (the Cable Club,
   say), the menu opens here by itself with 2 players picked; closed, it waits until the game stops looking.
   Single-pak play (one cartridge for everyone) doesn't open it: every player needs their own game.
+  Game Boy / Game Boy Color: 2 players (Red with Blue, Gold with Crystal…), any GB5 Game Boy title on the console.
+  **Online** (Game Boy / Game Boy Color, with [Veda Hub](https://github.com/DevVeda/rahub) running on both consoles):
+  **Online: host a room** shows the room's address; on the other console, **Online: join** and type that IP. The host
+  picks **Start**. Each console needs the other player's game installed as a GB5 title (and the same boot ROM).
+  Nothing restarts: each game goes on online from where it was, and back alone from where it got online; each console
+  keeps only its own player's game. No states, rewind, turbo,
+  cheats or hardcore online (RetroAchievements counts it as softcore).
   **Sound** picks who hears what: **TV + pads** (player 1 on the TV, every other player their own game on
   their controller's speaker, or headphones in its jack), **TV only** (player 1), or **Pads only** (each
   player on their controller; the TV stays free for music the PS5 plays in the background). Headphones in
@@ -180,7 +192,9 @@ The header says whether RetroAchievements runs in hardcore or casual.
 - **Cheevos**: the RetroAchievements list with progress
 - **Cheats**: turn them on and off one by one (all start off). **Update from the internet** fetches the
   game's latest file from libretro-database through RA Hub, without the computer, and keeps the ones you had on.
-- **Options**: size (16:9, fill height, integer ×6: every GBA pixel exactly 6×6), LCD grid, GBA colours,
+- In long lists (Cheevos, Cheats): **←/→** jump 10 rows; **△** opens a keyboard to search them by name
+  (✕ types, □ deletes, △ clears, ○ back to the filtered list).
+- **Options**: size (16:9, fill height, integer: every GBA pixel exactly 6×6, every Game Boy one 7×7), LCD grid, LCD colours (GBA or GBC screen),
   A button ✕/○, hardcore, leaderboard alerts, and only in the games that have them: rumble on/off,
   sunlight, gyro axis and sensitivity, tilt sensitivity and levelling
 
@@ -192,6 +206,8 @@ The header says whether RetroAchievements runs in hardcore or casual.
 | WarioWare: Twisted! | gyro | turn the controller like a steering wheel; axis and sensitivity in Options |
 | Yoshi Topsy-Turvy | tilt | tilt the controller; how you hold it at start is "level" (Options → Level tilt here) |
 | Drill Dozer, WarioWare: Twisted! | rumble motor | the controller's rumble (Options → Rumble) |
+| Pokémon Pinball (GBC), Perfect Dark | rumble cartridge (MBC5) | the controller's rumble (Options → Rumble) |
+| Kirby Tilt 'n' Tumble | tilt (MBC7) | tilt the controller, as with Yoshi |
 
 Which cartridge has what comes from `runtime/overrides.tsv` (mGBA's table).
 
@@ -254,13 +270,14 @@ mksys.c              icon0.png and BC7 DDS backgrounds
 runtime/
   build.sh           builds (Rust on this machine) and links + signs (Docker) eboot.bin
   src/lib.rs         gba_rt: C API over gba-core (frames, audio, saves, states, RAM)
+  ps5/core.h, gb.c   the machine behind the frontend: gba_rt, or SameBoy for Game Boy / Game Boy Color
   ps5/main.c         video (VideoOut), audio (AudioOut), controller, main loop
   ps5/menu.c         Veda Menu and the rewind screen
   ps5/ra.c, card.c   RetroAchievements, the unlock toast and the sun meter
   ps5/cheats.c       CodeBreaker engine
   ps5/rewind.c       rewind history
   overrides.tsv      save type / hardware per game (from mGBA)
-  vendor/            gba-core and armv4t (patched, see vendor/README.md), rcheevos, stb
+  vendor/            gba-core and armv4t (patched, see vendor/README.md), SameBoy, rcheevos, stb
 tools/register.c     payload that registers/uninstalls titles in ShadowMountPlus
 ```
 
@@ -296,6 +313,8 @@ What's pending is in `TODO.md` (local, not versioned).
 GB5 stands on these projects. Thank you to their authors:
 
 - [gba-recomp](https://github.com/JRickey/gba-recomp) by JRickey: `gba-core` and `armv4t`, the emulation core.
+- [SameBoy](https://github.com/LIJI32/SameBoy) by Lior Halphon: the Game Boy / Game Boy Color core and its free boot ROM.
+- [RGBDS](https://github.com/gbdev/rgbds): assembles SameBoy's boot ROM.
 - [PS5_Vulkan](https://github.com/mihawk-99/PS5_Vulkan): the title's CRT, platform layer and `libc.prx`.
 - [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) and [elfldr](https://github.com/john-tornblom/ps5-payload-elfldr): payloads on the console.
 - [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) by drakmor: puts the titles on the home screen.
@@ -304,6 +323,7 @@ GB5 stands on these projects. Thank you to their authors:
 - [libretro-database](https://github.com/libretro/libretro-database): the cheats.
 - [SteamGridDB](https://www.steamgriddb.com): the artwork.
 - [stb](https://github.com/nothings/stb), [bc7enc](https://github.com/richgel999/bc7enc) and [PyInstaller](https://github.com/pyinstaller/pyinstaller).
+- [SDL](https://www.libsdl.org): the Mac test build (`runtime/mac`), for online play against a PS5.
 
 ### Licences
 
@@ -314,6 +334,7 @@ GB5 stands on these projects. Thank you to their authors:
   CRT and platform layer. `sce_module/libc.prx` is GPL-3.0-or-later too, generated from that repo's source
   (see its [`runtime/README.md`](https://github.com/mihawk-99/PS5_Vulkan/blob/main/runtime/README.md)).
 - [`gba-core` and `armv4t`](https://github.com/JRickey/gba-recomp) (the emulation core, patched): MIT / Apache-2.0.
+- [SameBoy](https://github.com/LIJI32/SameBoy) (`runtime/vendor/sameboy`: its core and the assembled CGB boot ROM): Expat (MIT).
 - [rcheevos](https://github.com/RetroAchievements/rcheevos): MIT.
 - [stb](https://github.com/nothings/stb): public domain / MIT.
 - [bc7enc](https://github.com/richgel999/bc7enc): MIT / Unlicense.
@@ -331,20 +352,24 @@ AI was used creating this piece of software, use at own discretion.
 
 ## Español
 
-Convierte un ROM de Game Boy Advance en un **título nativo de PS5** (con jailbreak), con su icono, su
-fondo y su nombre en el menú de inicio. El juego corre con el núcleo de
-[gba-recomp](https://github.com/JRickey/gba-recomp) (`gba-core`), y trae de serie:
+Convierte un ROM de Game Boy Advance, Game Boy o Game Boy Color en un **título nativo de PS5** (con
+jailbreak), con su icono, su fondo y su nombre en el menú de inicio. Los juegos de GBA corren con el núcleo de
+[gba-recomp](https://github.com/JRickey/gba-recomp) (`gba-core`); los de Game Boy y Game Boy Color con
+[SameBoy](https://github.com/LIJI32/SameBoy), como en una Game Boy Color (los de Game Boy original reciben sus
+paletas de color, o corren en una Game Boy de verdad con su boot ROM). Traen lo de abajo:
 
 - **RetroAchievements** a través de [RA Hub](#ra-es): aviso al conectar, aviso de logro
   como el de trofeos de la PS5 y lista de logros en el menú.
 - **Veda Menu** con **L2 + R2**: pestañas de estados de guardado, multijugador por cable link, logros, cheats y opciones.
 - **Rebobinado** con **L3**: los últimos 2 minutos, con miniaturas.
-- **Cheats** de [libretro-database](https://github.com/libretro/libretro-database) (CodeBreaker),
-  actualizables desde la propia consola.
+- **Cheats** de [libretro-database](https://github.com/libretro/libretro-database): CodeBreaker en GBA,
+  GameShark y Game Genie en Game Boy / Game Boy Color; actualizables desde la propia consola.
 - **Hardware de cartucho** con el DualSense: giroscopio (girar el mando), inclinación, vibración y
   sensor solar (el touchpad).
 - **Arte** de [SteamGridDB](https://www.steamgriddb.com), o el tuyo.
-- **BIOS real** opcional (la tuya): intro de GBA al arrancar.
+- **BIOS real** opcional (la tuya): intro de GBA al arrancar. Para Game Boy, pon `bios/gbc_bios.bin` (2304 bytes)
+  y/o `bios/gb_bios.bin` (256 bytes): los juegos en color arrancan con la de GBC, los de Game Boy original con la
+  de Game Boy (y corren en una Game Boy: verde con colores LCD, gris sin ellos). Sin ellas, la intro libre de SameBoy.
 - Guardado de cartucho en todos los formatos (SRAM, Flash 64/128 KB, EEPROM) y reloj (RTC).
 
 Se usa desde la terminal (`gb5.py`) o desde una web local con vista previa del menú de la PS5.
@@ -458,15 +483,16 @@ Eliges ROM, arte (tuyo o de SteamGridDB), música y partida; ves cómo quedará
 en el menú de la PS5 y la lista de cheats; y luego **Crear y descargar .zip** (la carpeta del título,
 para copiarla tú) o la subes directo a la consola. El botón **Actualizar todos
 los juegos en la PS5** hace lo mismo que `update-all`. La pestaña **Ajustes** guarda las opciones del Veda Menu
-con las que empieza cada juego, la BIOS de GBA (se guarda como `bios/gba_bios.bin`) y tu API key
-de SteamGridDB.
+con las que empieza cada juego, la BIOS de GBA (se guarda como `bios/gba_bios.bin`), las de Game Boy /
+Game Boy Color (`bios/gb_bios.bin`, `bios/gbc_bios.bin`) y tu API key de SteamGridDB.
 
 #### El ID del título
 
 Una PS5 exige 4 letras + 5 números. Se usa `GBA` + la región del código del cartucho y, en los números,
 el resto del código y la revisión: Pokémon Emerald USA (`BPEE`) es `GBAE05350`. Es único por juego y
 versión, así que reconstruir reemplaza el mismo icono. Los códigos con dígitos (Boktai `U3IE`) van al
-rango 88000–99999; sin código (homebrew): `GBAX` + un número sacado del ROM.
+rango 88000–99999; sin código (homebrew): `GBAX` + un número sacado del ROM. Los cartuchos de Game Boy no
+tienen código: `GBC` + `J` (Japón) o `E` (resto) + un número sacado del ROM.
 
 ### En el juego
 
@@ -494,6 +520,13 @@ sigue donde lo dejaste. La cabecera dice si RetroAchievements va en hardcore o c
   rebobinar no van mientras están conectados. Se vuelve con **1** y Aplicar. Cuando un juego busca el cable
   durante un segundo (el Club de cable, por ejemplo), el menú se abre solo aquí con 2 jugadores elegidos; si se
   cierra, espera a que el juego deje de buscarlo. El modo de un solo cartucho no lo abre: cada jugador necesita su juego.
+  Game Boy / Game Boy Color: 2 jugadores (Rojo con Azul, Oro con Cristal…), cualquier título de Game Boy de GB5 en la consola.
+  **Online** (Game Boy / Game Boy Color, con [Veda Hub](https://github.com/DevVeda/rahub) corriendo en las dos consolas):
+  **Online: crear sala** muestra la dirección de la sala; en la otra consola, **Online: unirse** y escribir esa IP.
+  El anfitrión elige **Empezar**. Cada consola necesita el juego del otro instalado como título de GB5 (y la misma boot
+  ROM). Nada se reinicia: cada juego sigue online desde donde estaba, y vuelve a jugarse solo desde donde quedó
+  online; cada consola guarda solo el juego de su jugador. Online no hay
+  estados, rebobinado, turbo, cheats ni hardcore (RetroAchievements lo cuenta como softcore).
   **Sonido** elige quién oye qué: **TV + mandos** (el jugador 1 en la TV y cada uno de los demás su partida en
   el altavoz de su mando, o en los auriculares conectados a él), **Solo TV** (el jugador 1) o **Solo mandos**
   (cada uno en su mando; la TV queda libre para música que la PS5 reproduzca de fondo). Unos auriculares en
@@ -503,8 +536,10 @@ sigue donde lo dejaste. La cabecera dice si RetroAchievements va en hardcore o c
 - **Cheats**: activar o desactivar uno a uno (todos empiezan apagados). **Actualizar desde internet**
   baja la versión más reciente del juego en libretro-database a través de RA Hub, sin el computador, y mantiene
   activados los que tenías.
-- **Opciones**: tamaño (16:9, llenar alto, entero ×6: cada píxel de GBA mide exactamente 6×6), filtro LCD,
-  colores de GBA, botón A ✕/○, hardcore, avisos de clasificación, y solo en los juegos que los tienen:
+- En las listas largas (Logros, Cheats): **←/→** saltan de 10 en 10; **△** abre un teclado para buscar por nombre
+  (✕ escribe, □ borra, △ borra todo, ○ vuelve a la lista filtrada).
+- **Opciones**: tamaño (16:9, llenar alto, entero: cada píxel de GBA mide exactamente 6×6, cada uno de Game Boy 7×7), filtro LCD,
+  colores LCD (pantalla de GBA o de GBC), botón A ✕/○, hardcore, avisos de clasificación, y solo en los juegos que los tienen:
   vibración sí/no, sol, eje y sensibilidad del giroscopio, sensibilidad y centrado de la inclinación
 
 #### Hardware del cartucho
@@ -515,6 +550,8 @@ sigue donde lo dejaste. La cabecera dice si RetroAchievements va en hardcore o c
 | WarioWare: Twisted! | giroscopio | girar el mando como un volante; eje y sensibilidad en Opciones |
 | Yoshi Topsy-Turvy | inclinación | inclinar el mando; la posición al arrancar es "nivelado" (Opciones → Centrar inclinación) |
 | Drill Dozer, WarioWare: Twisted! | motor de vibración | la vibración del mando (Opciones → Vibración) |
+| Pokémon Pinball (GBC), Perfect Dark | cartucho con vibración (MBC5) | la vibración del mando (Opciones → Vibración) |
+| Kirby Tilt 'n' Tumble | inclinación (MBC7) | inclinar el mando, como en Yoshi |
 
 Qué cartucho tiene qué sale de `runtime/overrides.tsv` (la tabla de mGBA).
 
@@ -576,13 +613,14 @@ mksys.c              icon0.png y fondos DDS BC7
 runtime/
   build.sh           compila (Rust en este equipo) y enlaza + firma (Docker) el eboot.bin
   src/lib.rs         gba_rt: API de C sobre gba-core (frames, audio, guardado, estados, RAM)
+  ps5/core.h, gb.c   la máquina detrás del frontend: gba_rt, o SameBoy para Game Boy / Game Boy Color
   ps5/main.c         video (VideoOut), audio (AudioOut), mando, bucle
   ps5/menu.c         Veda Menu y pantalla de rebobinado
   ps5/ra.c, card.c   RetroAchievements, el aviso de logro y el medidor de sol
   ps5/cheats.c       motor CodeBreaker
   ps5/rewind.c       historial de rebobinado
   overrides.tsv      tipo de guardado / hardware por juego (de mGBA)
-  vendor/            gba-core y armv4t (parcheados, ver vendor/README.md), rcheevos, stb
+  vendor/            gba-core y armv4t (parcheados, ver vendor/README.md), SameBoy, rcheevos, stb
 tools/register.c     payload que registra/desinstala títulos en ShadowMountPlus
 ```
 
@@ -617,6 +655,8 @@ Lo pendiente está en `TODO.md` (local, no se versiona).
 GB5 se apoya en estos proyectos. Gracias a sus autores:
 
 - [gba-recomp](https://github.com/JRickey/gba-recomp) de JRickey: `gba-core` y `armv4t`, el núcleo de emulación.
+- [SameBoy](https://github.com/LIJI32/SameBoy) de Lior Halphon: el núcleo de Game Boy / Game Boy Color y su boot ROM libre.
+- [RGBDS](https://github.com/gbdev/rgbds): ensambla la boot ROM de SameBoy.
 - [PS5_Vulkan](https://github.com/mihawk-99/PS5_Vulkan): el CRT, el platform layer y `libc.prx` del título.
 - [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) y [elfldr](https://github.com/john-tornblom/ps5-payload-elfldr): los payloads en la consola.
 - [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) de drakmor: pone los títulos en el menú de inicio.
@@ -625,6 +665,7 @@ GB5 se apoya en estos proyectos. Gracias a sus autores:
 - [libretro-database](https://github.com/libretro/libretro-database): los cheats.
 - [SteamGridDB](https://www.steamgriddb.com): el arte.
 - [stb](https://github.com/nothings/stb), [bc7enc](https://github.com/richgel999/bc7enc) y [PyInstaller](https://github.com/pyinstaller/pyinstaller).
+- [SDL](https://www.libsdl.org): el build de prueba para Mac (`runtime/mac`), para jugar online contra una PS5.
 
 ### Licencias
 
@@ -635,6 +676,7 @@ GB5 se apoya en estos proyectos. Gracias a sus autores:
   [PS5_Vulkan](https://github.com/mihawk-99/PS5_Vulkan). `sce_module/libc.prx` también es GPL-3.0-or-later,
   generado desde el código de ese repo (ver su [`runtime/README.md`](https://github.com/mihawk-99/PS5_Vulkan/blob/main/runtime/README.md)).
 - [`gba-core` y `armv4t`](https://github.com/JRickey/gba-recomp) (el núcleo de emulación, parcheado): MIT / Apache-2.0.
+- [SameBoy](https://github.com/LIJI32/SameBoy) (`runtime/vendor/sameboy`: su núcleo y la boot ROM de CGB ensamblada): Expat (MIT).
 - [rcheevos](https://github.com/RetroAchievements/rcheevos): MIT.
 - [stb](https://github.com/nothings/stb): dominio público / MIT.
 - [bc7enc](https://github.com/richgel999/bc7enc): MIT / Unlicense.

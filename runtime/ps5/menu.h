@@ -21,7 +21,11 @@ struct settings {
   int mp_audio;   // MP_AUDIO_*: player 1 on the TV + the others on their controllers / TV only / controllers only
 };
 
-enum { MENU_NONE, MENU_CLOSED, MENU_RESET, MENU_QUIT, MENU_SAVE_STATE, MENU_LOAD_STATE, MENU_RECENTER, MENU_UPDATE_CHEATS, MENU_HARDCORE, MENU_PLAYERS };
+enum { MENU_NONE, MENU_CLOSED, MENU_RESET, MENU_QUIT, MENU_SAVE_STATE, MENU_LOAD_STATE, MENU_RECENTER, MENU_UPDATE_CHEATS, MENU_HARDCORE, MENU_PLAYERS,
+       MENU_NET_HOST, MENU_NET_JOIN, MENU_NET_START, MENU_NET_LEAVE };  // MULTI > ONLINE (netplay.h)
+// MENU_NET_JOIN: the host's address the player typed.
+const char *menu_net_addr(void);
+void menu_net(int ok);  // this console's games can go online: MULTI shows ONLINE
 // Cartridge extras, as gba_hw(): which sensor rows OPTIONS shows.
 enum { HW_CLOCK = 1, HW_LIGHT = 2, HW_GYRO = 4, HW_RUMBLE = 8, HW_TILT = 16 };
 
@@ -35,6 +39,7 @@ void menu_cheats_updatable(int yes);
 // How many players are linked now, 1..4 (more than 1: LOAD STATE greys out). MULTI > PLAYERS picks how many
 // MENU_PLAYERS (APPLY) asks for: menu_players_wanted().
 void menu_players(int n);
+void menu_max_players(int n);  // the console's link cable: GBA 4, Game Boy 2
 int menu_players_wanted(void);
 void menu_close(void);
 // The new players' game list: names[0] is this game, the rest other GB5 titles on the console. MULTI has a

@@ -1,5 +1,6 @@
 # Never in git: games, the console BIOS, keys
 /roms/
+/saves/
 /bios/
 *.gba
 *.agb

@@ -26,7 +26,7 @@
 #include <unistd.h>
 
 void say(const char *fmt, ...);
-uint32_t gba_ra_read(const void *m, uint32_t addr, uint8_t *out, uint32_t n);
+#include "core.h"
 
 int sceSystemServiceParamGetInt(int param_id, int *value);
 
@@ -44,11 +44,9 @@ static char pending_path[192];
 #ifndef GB5_VERSION
 #define GB5_VERSION "0.0.0"  // build.sh passes the last git tag
 #endif
-#ifndef CORE_VERSION
-#define CORE_VERSION "0.0.0"  // build.sh passes vendor/gba-core/Cargo.toml's version
-#endif
-// RetroAchievements identifies the emulator by this (unique, numeric version); RA Hub forwards it.
-#define USER_AGENT "GB5/" GB5_VERSION " (PS5) gba-core/" CORE_VERSION " rcheevos/" RCHEEVOS_VERSION_STRING
+// RetroAchievements identifies the emulator by this (unique, numeric version; core->ua names the machine:
+// gba-core/<v> or SameBoy/<v>); RA Hub forwards it.
+#define USER_AGENT "GB5/" GB5_VERSION " (PS5) %s rcheevos/" RCHEEVOS_VERSION_STRING
 
 // A notice in the in-game toast (card.c), not the PS5's notification: "head\nbody", or "RetroAchievements: body"
 // shown as head "RetroAchievements" and the rest under it.
@@ -78,7 +76,7 @@ static char *hub(const char *method, const char *path, const char *body, int *st
   int hl = snprintf(head, sizeof head,
                     "%s %s HTTP/1.0\r\nHost: 127.0.0.1\r\nX-RAHub: 1\r\nUser-Agent: " USER_AGENT "\r\n"  // X-RAHub: RA Hub's CSRF guard on POST
                     "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %zu\r\n\r\n",
-                    method, path, blen);
+                    method, path, core->ua, blen);
   int ok = write(s, head, (size_t)hl) == hl && (!blen || write(s, body, blen) == (ssize_t)blen);
   size_t n = 0, cap = 16384;
   char *buf = ok ? malloc(cap + 1) : NULL;
@@ -309,7 +307,7 @@ static void server_call(const rc_api_request_t *req, rc_client_server_callback_t
 
 static uint32_t read_memory(uint32_t addr, uint8_t *buf, uint32_t n, rc_client_t *c) {
   (void)c;
-  return gba_ra_read(machine, addr, buf, n);
+  return core->ra_read(machine, addr, buf, n);
 }
 
 static void on_log(const char *msg, const rc_client_t *c) {
@@ -512,7 +510,7 @@ void ra_start(const void *m, const uint8_t *rom, size_t len, int hardcore, int32
     return;
   }
 
-  // RA identifies a GBA game by the MD5 of the whole ROM.
+  // RA identifies a GBA, Game Boy or Game Boy Color game by the MD5 of the whole ROM.
   md5_state_t md5;
   md5_byte_t d[16];
   md5_init(&md5);
@@ -598,4 +596,14 @@ void ra_list_totals(unsigned *got, unsigned *all, unsigned *pts_got, unsigned *p
     *pts_all += items[i]->points;
     if (items[i]->unlocked) { *got += 1; *pts_got += items[i]->points; }
   }
+}
+
+const char *ra_user(void) { return user; }
+
+// The game RetroAchievements identified: its title and badge (the id only, e.g. "012345"). 0 = not identified.
+int ra_game(const char **title, const char **badge) {
+  const rc_client_game_t *g = client ? rc_client_get_game_info(client) : NULL;
+  if (!g || !g->id) return 0;
+  *title = g->title ? g->title : "", *badge = g->badge_name ? g->badge_name : "";
+  return 1;
 }

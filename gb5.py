@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GBA ROM -> PS5 home-menu title folder (Python 3 stdlib only).
+"""GBA / Game Boy / Game Boy Color ROM -> PS5 home-menu title folder (Python 3 stdlib only).
 
   gb5.py build ROM [--sgdb] [--size 16:9] [--a-button cross] [--lcd] [--gba-colors] [--bios BIOS] [--save SAV] [--name N] [--icon IMG] [--hero IMG] [--launch IMG] [--music SND.at9] [--eboot EBOOT] [--out DIR]
   gb5.py deploy DIR --host PS5_IP
@@ -8,7 +8,7 @@
   gb5.py cheats-update                 forget cached cheats (the next build gets the latest)
   gb5.py serve [--port 8080]          web UI: pick files, preview the home menu, build and deploy
 """
-import argparse, base64, ftplib, hashlib, http.server, io, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.parse, urllib.request, zipfile, zlib
+import argparse, base64, ftplib, hashlib, http.client, http.server, io, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.parse, urllib.request, zipfile, zlib
 from pathlib import Path
 
 # Packaged (PyInstaller, see .github/workflows/release.yml): read-only files come from the bundle (RES),
@@ -51,25 +51,30 @@ def check_at9(data):
 
 
 CHEATS_DIR = ROOT / "cheatdb"
-CHEATS_REPO = "https://api.github.com/repos/libretro/libretro-database/contents/cht/Nintendo%20-%20Game%20Boy%20Advance"
+CHEATS_TREE = "https://api.github.com/repos/libretro/libretro-database/git/trees/master:cht/"  # a folder's files, all of them
+CHEATS_RAW = "https://raw.githubusercontent.com/libretro/libretro-database/master/cht/"
+# libretro-database's folder per system, and where its list and .cht files are cached (GBA at the top, as before)
+CHEAT_SYSTEMS = {"gba": ("Nintendo - Game Boy Advance", CHEATS_DIR), "gbc": ("Nintendo - Game Boy Color", CHEATS_DIR / "gbc"),
+                 "gb": ("Nintendo - Game Boy", CHEATS_DIR / "gb")}
 
 
-def cheat_index():
-    """{file name: download url} of libretro-database's GBA .cht files: fetched once (one request) and kept in
-    cheatdb/index.json; offline and never fetched, the .cht files already in cheatdb/."""
-    idx = CHEATS_DIR / "index.json"
+def cheat_index(system="gba"):
+    """{file name: download url} of libretro-database's .cht files for that system: fetched once (one request)
+    and kept in cheatdb/[gb|gbc/]index.json; offline and never fetched, the .cht files already there."""
+    folder, cache = CHEAT_SYSTEMS[system]
+    idx = cache / "index.json"
     if idx.exists():
         return json.loads(idx.read_text())
     try:
-        req = urllib.request.Request(CHEATS_REPO, headers={"User-Agent": "gb5", "Accept": "application/vnd.github+json"})
+        # the trees API, not contents: that one stops at 1000 files and the Game Boy folder has more
+        req = urllib.request.Request(CHEATS_TREE + urllib.parse.quote(folder), headers={"User-Agent": "gb5", "Accept": "application/vnd.github+json"})
         with urllib.request.urlopen(req, timeout=30) as r:
-            index = {Path(f["name"]).name: f["download_url"] for f in json.load(r)  # never a path from the listing
-                     if f.get("name", "").endswith(".cht") and f.get("download_url")
-                     and urllib.parse.urlparse(f["download_url"]).hostname == "raw.githubusercontent.com"}
-    except (OSError, ValueError) as e:
+            index = {f["path"]: CHEATS_RAW + urllib.parse.quote(folder) + "/" + urllib.parse.quote(f["path"]) for f in json.load(r)["tree"]
+                     if f.get("type") == "blob" and f.get("path", "").endswith(".cht") and Path(f["path"]).name == f["path"]}  # never a path
+    except (OSError, ValueError, http.client.HTTPException) as e:  # HTTPException: a cut-off answer
         print("cheats: no se pudo bajar la lista (%s)" % e, file=sys.stderr)
-        return {p.name: None for p in CHEATS_DIR.glob("*.cht")}
-    CHEATS_DIR.mkdir(parents=True, exist_ok=True)
+        return {p.name: None for p in cache.glob("*.cht")}
+    cache.mkdir(parents=True, exist_ok=True)
     idx.write_text(json.dumps(index))
     return index
 
@@ -85,17 +90,32 @@ def _title_words(name):
     return re.sub(r"[^a-z0-9]+", "", name.lower())  # no spaces either: "Leaf Green" = "LeafGreen"
 
 
+def cheat_systems(rom_name, rom):
+    """Where to look for this ROM's cheats, best first. A Game Boy game is in libretro's Game Boy Color folder if it
+    has colour (0x143), else in the Game Boy one; without the ROM (a .zip in the web preview) every folder is tried."""
+    if rom is not None and is_gb(rom):
+        return ("gbc", "gb") if rom[0x143] & 0x80 else ("gb", "gbc")
+    if Path(rom_name).suffix.lower() in GB_EXT:
+        return ("gbc", "gb")
+    if rom is not None and len(rom) > 0xB2 and rom[0xB2] == 0x96:
+        return ("gba",)
+    return ("gba", "gbc", "gb")
+
+
 def find_cheats(rom_name, rom):
     """The libretro .cht for this ROM by title (its names aren't exact No-Intro: '(Code Breaker)', '_' for '&'),
     preferring one that shares the ROM name's region. Returns (path, warning) or (None, None)."""
-    index = cheat_index()
     want = _title_words(rom_name)
-    hits = [n for n in index if _title_words(n) == want]
-    if not hits:
+    for system in cheat_systems(rom_name, rom):
+        index = cheat_index(system)
+        hits = [n for n in index if _title_words(n) == want]
+        if hits:
+            break
+    else:
         return None, None
     regions = set(re.findall(r"USA|Europe|Japan|World", rom_name))
     hits.sort(key=lambda n: -len(regions & set(re.findall(r"USA|Europe|Japan|World", n))))
-    path = CHEATS_DIR / hits[0]
+    path = CHEAT_SYSTEMS[system][1] / hits[0]
     if not path.exists():  # only the games actually built get downloaded
         try:
             with urllib.request.urlopen(urllib.request.Request(index[hits[0]], headers={"User-Agent": "gb5"}), timeout=30) as r:
@@ -106,16 +126,22 @@ def find_cheats(rom_name, rom):
         path.write_bytes(data)
     rev = re.search(r"Rev (\d+)|V1\.(\d)", path.name)
     warn = None
-    if rev and rom is not None and int(rev.group(1) or rev.group(2)) != rom[0xBC]:
-        warn = "los cheats son para la revisión %s del juego y este ROM es la %d: algunos pueden no funcionar" % (rev.group(1) or rev.group(2), rom[0xBC])
+    have = None if rom is None else rom[0x14C] if system != "gba" and len(rom) > 0x14C else rom[0xBC] if len(rom) > 0xBC else None  # the revision byte
+    if rev and have is not None and int(rev.group(1) or rev.group(2)) != have:
+        warn = "los cheats son para la revisión %s del juego y este ROM es la %d: algunos pueden no funcionar" % (rev.group(1) or rev.group(2), have)
     return path, warn
 
 
 CB_TYPES = set("012346789ABCDEF") - {"5", "9"}  # what runtime/ps5/cheats.c applies
 
 
+GB_CODE = re.compile(r"[0-9A-Fa-f]{8}|[0-9A-Fa-f]{3}-[0-9A-Fa-f]{3}(-[0-9A-Fa-f]{3})?")  # GameShark | Game Genie (SameBoy's)
+
+
 def parse_cheats(path):
-    """[(name, code, supported)] from a libretro .cht. Supported = CodeBreaker pairs (8+4 hex) the runtime runs."""
+    """[(name, code, supported)] from a libretro .cht. Supported = CodeBreaker pairs (8+4 hex) the runtime runs, or
+    for a Game Boy one (cheatdb/gb, cheatdb/gbc) GameShark / Game Genie codes, which SameBoy applies."""
+    gb = path.parent.name in ("gb", "gbc")
     text = path.read_text(errors="replace")
     out = []
     for i in range(int((re.search(r"^cheats\s*=\s*(\d+)", text, re.M) or [0, 0])[1])):
@@ -124,6 +150,9 @@ def parse_cheats(path):
         if not (name and code):
             continue
         parts = code[1].strip().split("+")
+        if gb:
+            out.append((name[1].replace("\t", " ").strip(), code[1].strip(), all(GB_CODE.fullmatch(p) for p in parts)))
+            continue
         pairs = list(zip(parts[::2], parts[1::2]))
         ok = len(parts) % 2 == 0 and bool(pairs) and all(
             re.fullmatch(r"[0-9A-Fa-f]{8}", a) and re.fullmatch(r"[0-9A-Fa-f]{4}", v) for a, v in pairs)
@@ -165,6 +194,25 @@ def title_id(rom):
     return "GBAX%05d" % (88000 + zlib.crc32(rom) % 12000)
 
 
+GB_EXT = (".gb", ".gbc", ".cgb", ".sgb")
+GB_LOGO = bytes.fromhex("CEED6666CC0D000B03730083000C000D0008111F8889000E")  # start of the logo every cartridge carries at 0x104
+
+
+def is_gb(rom):
+    """A Game Boy / Game Boy Color ROM (runtime/ps5/gb.c), not a GBA one."""
+    return len(rom) >= 0x150 and rom[0x104:0x104 + len(GB_LOGO)] == GB_LOGO
+
+
+def gb_title_id(rom):
+    """Game Boy cartridges have no game code: "GBC" + the region (0x14A: 0 = Japan) + 5 digits from the ROM,
+    stable so a rebuild overwrites the same tile. ponytail: 100,000 buckets; --title-id on a clash"""
+    return "GBC%s%05d" % ("J" if rom[0x14A] == 0 else "E", zlib.crc32(rom) % 100000)
+
+
+GB_BATTERY = {0x03, 0x06, 0x09, 0x0D, 0x0F, 0x10, 0x13, 0x1B, 0x1E, 0x22, 0xFF}  # cartridge types (0x147) that keep a save
+GB_RTC = {0x0F, 0x10}
+
+
 def param_json(tid, name, loudness):
     p = {
         "ageLevel": {"default": 0},
@@ -191,14 +239,14 @@ def param_json(tid, name, loudness):
 
 
 def read_rom(path):
-    """The ROM bytes; a .zip (how No-Intro sets ship) must hold exactly one .gba/.agb."""
+    """The ROM bytes; a .zip (how No-Intro sets ship) must hold exactly one .gba/.agb or Game Boy ROM."""
     path = Path(path)
     if path.suffix.lower() != ".zip":
         return path.read_bytes()
     with zipfile.ZipFile(path) as z:
-        roms = [i for i in z.infolist() if Path(i.filename).suffix.lower() in (".gba", ".agb")]
+        roms = [i for i in z.infolist() if Path(i.filename).suffix.lower() in (".gba", ".agb") + GB_EXT]
         if len(roms) != 1:
-            raise ValueError("%s: expected one .gba inside, found %d" % (path.name, len(roms)))
+            raise ValueError("%s: expected one .gba/.gb/.gbc inside, found %d" % (path.name, len(roms)))
         if roms[0].file_size > 32 * 1024 * 1024:
             raise ValueError("%s: %s is bigger than any GBA cartridge" % (path.name, roms[0].filename))
         return z.read(roms[0])
@@ -206,6 +254,9 @@ def read_rom(path):
 
 GBA_BIOS_MD5 = "a860e8c0b6d573d191e4ec7db1b1e4f6"  # the GBA's own BIOS (AGB); NDS/other revisions differ
 DEFAULT_BIOS = ROOT / "bios" / "gba_bios.bin"
+# Game Boy boot ROMs: (file in bios/, size, official md5, what the runtime makes of it)
+GB_BIOS = {"gb": (ROOT / "bios" / "gb_bios.bin", 256, "32fbbd84168d3482956eb3c5051637f5", "Game Boy"),
+           "gbc": (ROOT / "bios" / "gbc_bios.bin", 2304, "dbfce9db9deaa2567f6a84fde55f9680", "Game Boy Color")}
 
 
 SAVE_SIZES = {"sram": (32768,), "sram64": (65536,), "flash64": (65536,), "flash128": (131072,), "eeprom": (512, 8192), "eeprom512": (512,)}
@@ -219,17 +270,23 @@ OPTION_KEYS = ("size", "a_button", "lcd", "gba_colors", "hardcore", "lb_popups",
 def build(rom_path, name=None, icon=None, hero=None, launch=None, music=None, eboot=None, out="out", tid=None, bios=None, rom_name=None, save=None,
           size="16:9", a_button="cross", lcd=False, gba_colors=False, hardcore=False, lb_popups=False, mp_audio="tv_pads"):
     rom = read_rom(rom_path)
-    if len(rom) < 0xC0 or len(rom) > 32 * 1024 * 1024 or rom[0xB2] != 0x96:
-        raise ValueError("not a GBA ROM (bad size or header byte 0xB2 != 0x96)")
-    name = name or rom[0xA0:0xAC].decode("ascii", "replace").strip("\0 ") or Path(rom_path).stem
-    tid = tid or title_id(rom)
+    gb = is_gb(rom)
+    if not gb and (len(rom) < 0xC0 or len(rom) > 32 * 1024 * 1024 or rom[0xB2] != 0x96):
+        raise ValueError("not a GBA or Game Boy ROM (bad size or header)")
+    if gb and len(rom) > 8 * 1024 * 1024:
+        raise ValueError("bigger than any Game Boy cartridge")
+    head = rom[0x134:0x13F if rom[0x143] & 0x80 else 0x144] if gb else rom[0xA0:0xAC]  # GBC carts end the title early
+    name = name or head.decode("ascii", "replace").strip("\0 ") or Path(rom_path).stem
+    tid = tid or (gb_title_id(rom) if gb else title_id(rom))
     if len(tid) != 9 or not tid[:4].isalpha() or not tid[4:].isdigit():
         raise ValueError("title id must look like ABCD12345")
     d = Path(out) / tid
     sys_ = d / "sce_sys"
     sys_.mkdir(parents=True, exist_ok=True)
-    save_kind, hw = save_info(rom)
-    names = {"none": "no guarda", "sram": "SRAM 32 KB", "sram64": "SRAM 64 KB", "flash64": "Flash 64 KB", "flash128": "Flash 128 KB",
+    save_kind, hw = ("battery" if rom[0x147] in GB_BATTERY else "none", ["rtc"] if rom[0x147] in GB_RTC else []) if gb else save_info(rom)
+    if gb:
+        print("sistema: %s (SameBoy)" % ("Game Boy Color" if rom[0x143] & 0x80 else "Game Boy"))
+    names = {"battery": "RAM con pila","none": "no guarda", "sram": "SRAM 32 KB", "sram64": "SRAM 64 KB", "flash64": "Flash 64 KB", "flash128": "Flash 128 KB",
              "eeprom": "EEPROM (512 B u 8 KB, se detecta al jugar)", "eeprom512": "EEPROM 512 B"}
     print("guardado: %s%s" % (names.get(save_kind, save_kind), " + reloj (RTC)" if "rtc" in hw else ""))
     how = {"light_sensor": "sensor solar: touchpad (dedo de izquierda a derecha) u OPCIONES > SOL",
@@ -241,7 +298,9 @@ def build(rom_path, name=None, icon=None, hero=None, launch=None, music=None, eb
     missing = [h for h in hw if h != "rtc" and h not in how]
     if missing:  # gba-core has no model for these cartridge parts
         print("aviso: el cartucho usa %s, que no se emula: partes del juego pueden no funcionar" % ", ".join(missing), file=sys.stderr)
-    (d / "game.gba").write_bytes(rom)
+    game = d / ("game.gb" if gb else "game.gba")  # the runtime picks its core by which one is there
+    (d / ("game.gba" if gb else "game.gb")).unlink(missing_ok=True)
+    game.write_bytes(rom)
     # The game's starting options (the in-game OPTIONS menu still changes them; what the player sets wins).
     if size not in SIZES or a_button not in ("cross", "circle") or mp_audio not in MP_AUDIO:
         raise ValueError("size must be pixel, fill or 16:9; a_button cross or circle; mp_audio tv_pads, tv or pads")
@@ -254,7 +313,7 @@ def build(rom_path, name=None, icon=None, hero=None, launch=None, music=None, eb
         data = Path(save).read_bytes()
         if not data:
             raise ValueError("%s is empty" % save)
-        if len(data) not in SAVE_SIZES.get(save_kind, ()):
+        if not gb and len(data) not in SAVE_SIZES.get(save_kind, ()):
             print("aviso: el .sav pesa %d bytes y este juego guarda en %s (%s): se carga lo que quepa" % (
                 len(data), save_kind, " o ".join(str(n) for n in SAVE_SIZES.get(save_kind, ())) or "nada"), file=sys.stderr)
         (d / "game.sav").write_bytes(data)
@@ -262,8 +321,8 @@ def build(rom_path, name=None, icon=None, hero=None, launch=None, music=None, eb
     # Cheats from libretro-database (just this game's file, cached in cheatdb/), all off until turned on in the game's menu.
     cht, warn = find_cheats(rom_name or Path(rom_path).name, rom)
     usable = [(n, c) for n, c, ok in (parse_cheats(cht) if cht else []) if ok]
-    if cht:  # the game's menu can refresh it later through RA Hub (CHEATS > UPDATE FROM THE INTERNET)
-        (d / "cheats_src.txt").write_text(cht.name + "\n", encoding="utf-8")
+    if cht:  # the game's menu can refresh it later through Veda Hub (CHEATS > UPDATE FROM THE INTERNET): name, then folder
+        (d / "cheats_src.txt").write_text(cht.name + "\n" + (cht.parent.name + "\n" if gb else ""), encoding="utf-8")
     elif (d / "cheats_src.txt").exists():
         (d / "cheats_src.txt").unlink()
     if usable:
@@ -275,16 +334,28 @@ def build(rom_path, name=None, icon=None, hero=None, launch=None, music=None, eb
         if (d / "cheats.txt").exists():
             (d / "cheats.txt").unlink()
         print("cheats: ninguno")
-    # The player's own BIOS (never shipped): --bios, else bios/gba_bios.bin if it's there; "none" = built-in HLE.
-    bios = None if bios == "none" else Path(bios) if bios else DEFAULT_BIOS if DEFAULT_BIOS.exists() else None
+    # The player's own BIOS (never shipped): --bios, else the one in bios/ if it's there; "none" = built-in.
+    # Game Boy: a colour game takes bios/gbc_bios.bin, an original one bios/gb_bios.bin (then it runs on a Game Boy,
+    # in green or grey) or, without it, the GBC one (colourised, as a real Game Boy Color does).
+    if gb:
+        pick = [GB_BIOS[k] for k in (("gbc",) if rom[0x143] & 0x80 else ("gb", "gbc")) if GB_BIOS[k][0].exists()]
+        default = pick[0][0] if pick else None
+    else:
+        default = DEFAULT_BIOS if DEFAULT_BIOS.exists() else None
+    bios = None if bios == "none" else Path(bios) if bios else default
     if bios:
         data = bios.read_bytes()
-        if len(data) != 16384:
+        kind = next((g for g in GB_BIOS.values() if g[1] == len(data)), None) if gb else None
+        if gb and not kind:
+            raise ValueError("%s: a Game Boy boot ROM is 256 bytes (GB) or 2304 (GBC), this is %d" % (bios, len(data)))
+        if not gb and len(data) != 16384:
             raise ValueError("%s: a GBA BIOS is 16384 bytes, this is %d" % (bios, len(data)))
-        if hashlib.md5(data).hexdigest() != GBA_BIOS_MD5:
-            print("aviso: %s no es la BIOS oficial de GBA (md5 distinto); puede no arrancar" % bios.name, file=sys.stderr)
+        if gb and kind[3] == "Game Boy" and rom[0x143] == 0xC0:
+            raise ValueError("%s es la BIOS de Game Boy y este juego solo funciona en Game Boy Color" % bios.name)
+        if hashlib.md5(data).hexdigest() != (kind[2] if gb else GBA_BIOS_MD5):
+            print("aviso: %s no es la BIOS oficial (md5 distinto); puede no arrancar" % bios.name, file=sys.stderr)
         (d / "bios.bin").write_bytes(data)
-        print("bios: %s (intro de GBA al arrancar)" % bios.name)
+        print("bios: %s (intro de %s al arrancar)" % (bios.name, kind[3] if gb else "GBA"))
     elif (d / "bios.bin").exists():
         (d / "bios.bin").unlink()  # the runtime reads ROM data through the bus; RetroAchievements hashes it (MD5)
     if icon:
@@ -498,10 +569,21 @@ def load_settings():
     return {k: saved.get(k, v) for k, v in SETTINGS_DEFAULT.items()}
 
 
+def bios_files():
+    """{kind: (file in bios/, size, official md5)}: the GBA BIOS and the Game Boy / Game Boy Color boot ROMs."""
+    return dict({"gba": (DEFAULT_BIOS, 16384, GBA_BIOS_MD5)}, **{k: v[:3] for k, v in GB_BIOS.items()})
+
+
 def bios_info():
-    """The BIOS every game gets (bios/gba_bios.bin): whether there is one and whether it's the official one."""
-    data = DEFAULT_BIOS.read_bytes() if DEFAULT_BIOS.exists() else None
-    return {"bios_set": data is not None, "bios_official": data is not None and hashlib.md5(data).hexdigest() == GBA_BIOS_MD5}
+    """The BIOS each console's games get: whether there is one and whether it's the official one.
+    bios_set / bios_official: the GBA one; bios_gb_*, bios_gbc_*: the Game Boy ones."""
+    out = {}
+    for kind, (path, size, md5) in bios_files().items():
+        data = path.read_bytes() if path.exists() else None
+        pre = "bios" if kind == "gba" else "bios_" + kind
+        out[pre + "_set"] = data is not None
+        out[pre + "_official"] = data is not None and hashlib.md5(data).hexdigest() == md5
+    return out
 
 
 def settings_reply(s):
@@ -511,15 +593,20 @@ def settings_reply(s):
 
 def save_settings(new):
     """Merge the known keys of new into settings.json, checked. An empty sgdb_key keeps the saved one.
-    bios (base64) replaces bios/gba_bios.bin, bios_remove deletes it."""
-    if new.get("bios"):
-        data = base64.b64decode(new["bios"])
-        if len(data) != 16384:
-            raise ValueError("a GBA BIOS is 16384 bytes, this is %d" % len(data))
-        DEFAULT_BIOS.parent.mkdir(exist_ok=True)
-        DEFAULT_BIOS.write_bytes(data)
-    elif new.get("bios_remove"):
-        DEFAULT_BIOS.unlink(missing_ok=True)
+    bios / bios_gb / bios_gbc (base64) replace bios/gba_bios.bin, gb_bios.bin, gbc_bios.bin; bios_remove
+    ("gba", "gb", "gbc"; true = "gba") deletes one."""
+    names = {"gba": "a GBA BIOS", "gb": "a Game Boy boot ROM", "gbc": "a Game Boy Color boot ROM"}
+    for kind, (path, size, md5) in bios_files().items():
+        b64 = new.get("bios" if kind == "gba" else "bios_" + kind)
+        if b64:
+            data = base64.b64decode(b64)
+            if len(data) != size:
+                raise ValueError("%s is %d bytes, this is %d" % (names[kind], size, len(data)))
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(data)
+    rm = new.get("bios_remove")
+    if rm:
+        bios_files()["gba" if rm is True else rm][0].unlink(missing_ok=True)
     s = load_settings()
     if new.get("size") is not None:
         if new["size"] not in SIZES:
@@ -621,7 +708,7 @@ class Web(http.server.BaseHTTPRequestHandler):
             elif u.path == "/api/cheats":  # the cheats a ROM (by file name and header) would get
                 rom_hdr = base64.b64decode(q["hdr"][0]) if q.get("hdr") else None  # a .zip: the page can't read it
                 cht, warn = find_cheats(q["name"][0], rom_hdr)
-                data = {"file": cht.name if cht else None, "warn": warn, "db": bool(cheat_index()),
+                data = {"file": cht.name if cht else None, "warn": warn, "db": any(cheat_index(k) for k in cheat_systems(q["name"][0], rom_hdr)),
                         "cheats": [{"name": n, "ok": ok} for n, c, ok in (parse_cheats(cht) if cht else [])]}
             elif u.path == "/api/sgdb/art":
                 gid, kind = int(q["id"][0]), q["kind"][0]

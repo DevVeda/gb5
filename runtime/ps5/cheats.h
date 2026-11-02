@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define MAX_CHEATS 1024  // the most a title keeps (Pokémon Silver has 564)
+
 void cheats_load(const char *cheats_path, const char *on_path);
 // A fresh libretro .cht (as RA Hub's /cheats returns it): keeps its CodeBreaker cheats in cheats.txt,
 // the ones that were on by name stay on, and reloads. Returns how many, or -1 if the text had none.

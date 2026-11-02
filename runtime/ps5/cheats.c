@@ -2,6 +2,7 @@
 // A code is pairs "TAAAAAAA VVVV": T the type, AAAAAAA the address, VVVV the value. They are applied
 // every frame on work RAM. A conditional type runs the code right after it only when true, as the
 // device does. gb5.py already dropped cheats with encrypted (9), byte-fill (5) or 8+8 codes.
+// Game Boy / Game Boy Color: GameShark and Game Genie codes, which the core (SameBoy) applies itself.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "cheats.h"
 #include <stdio.h>
@@ -9,12 +10,9 @@
 #include <string.h>
 #include <sys/stat.h>
 
-uint16_t gba_peek16(void *m, uint32_t addr);
-void gba_poke16(void *m, uint32_t addr, uint16_t v);
-void gba_poke8(void *m, uint32_t addr, uint8_t v);
+#include "core.h"
 void say(const char *fmt, ...);
 
-#define MAX_CHEATS 256
 #define MAX_PAIRS 128
 
 struct cheat {
@@ -22,10 +20,12 @@ struct cheat {
   int n, on;
   uint32_t a[MAX_PAIRS];  // type << 28 | address
   uint16_t v[MAX_PAIRS];
+  char code[1024];  // as written: what core->cheats_set takes
 };
 
 static struct cheat *list;
 static int count;
+static unsigned gen = 1;  // changes with what is on, for core->cheats_set
 static char on_file[64], list_file[64];
 
 void cheats_load(const char *path, const char *on_path) {
@@ -44,6 +44,9 @@ void cheats_load(const char *path, const char *on_path) {
     *tab = 0;
     struct cheat *c = &list[count];
     snprintf(c->name, sizeof c->name, "%s", line);
+    snprintf(c->code, sizeof c->code, "%s", tab + 1);
+    c->code[strcspn(c->code, "\r\n")] = 0;
+    if (core->cheats_set) { c->n = c->code[0] != 0; if (c->n) count++; continue; }  // gb5.py checked them
     for (char *p = strtok(tab + 1, "+\r\n"); p && c->n < MAX_PAIRS; p = strtok(NULL, "+\r\n")) {
       char *v = strtok(NULL, "+\r\n");
       if (!v || strlen(p) != 8 || strlen(v) != 4) { c->n = 0; break; }  // not CodeBreaker: drop the cheat
@@ -58,11 +61,28 @@ void cheats_load(const char *path, const char *on_path) {
       if (i >= 0 && i < count) list[i].on = 1;
     fclose(f);
   }
+  gen++;
   say("cheats: %d", count);
+}
+
+static int hex(char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f'); }
+
+// Game Boy: every "+" part a GameShark code (8 hex digits) or Game Genie (XXX-XXX or XXX-XXX-XXX), as gb5.py's GB_CODE.
+static int usable_gb(const char *code) {
+  for (const char *p = code; *p;) {
+    size_t len = strcspn(p, "+");
+    int ok = len == 8 || len == 7 || len == 11;
+    for (size_t i = 0; ok && i < len; i++) ok = len == 8 ? hex(p[i]) : i % 4 == 3 ? p[i] == '-' : hex(p[i]);
+    if (!ok) return 0;
+    p += len;
+    if (*p == '+' && !*++p) return 0;
+  }
+  return code[0] != 0;
 }
 
 // The same filter as gb5.py's parse_cheats: CodeBreaker pairs of 8 + 4 hex digits, no 5 or 9 types.
 static int usable(const char *code) {
+  if (core->cheats_set) return usable_gb(code);
   int n = 0, len = 0;
   for (const char *p = code;; p++) {
     if (*p == '+' || !*p) {
@@ -81,7 +101,7 @@ static int usable(const char *code) {
 }
 
 int cheats_update(const char *cht, size_t len) {
-  enum { MAX = 512 };
+  enum { MAX = MAX_CHEATS };
   static char desc[MAX][64], code[MAX][1024];
   int top = -1;
   memset(desc, 0, sizeof desc);
@@ -133,6 +153,7 @@ int cheats_enabled(int i) { return list[i].on; }
 
 void cheats_toggle(int i) {
   list[i].on = !list[i].on;
+  gen++;
   FILE *f = fopen(on_file, "w");
   if (!f) return;
   for (int k = 0; k < count; k++)
@@ -149,24 +170,24 @@ static void run(void *m, const struct cheat *c, uint16_t keys) {
     int cond = -1;  // -1: not a conditional; else whether the next code runs
     switch (t) {
       case 0x0: case 0x1: break;                                    // game id / hook: master code bookkeeping
-      case 0x2: gba_poke16(m, addr, gba_peek16(m, addr) | v); break;  // OR
-      case 0x3: gba_poke8(m, addr, (uint8_t)v); break;              // write 8 bits
+      case 0x2: core->poke16(m, addr, core->peek16(m, addr) | v); break;  // OR
+      case 0x3: core->poke8(m, addr, (uint8_t)v); break;              // write 8 bits
       case 0x4:                                                     // slide: next pair = step value, count, step address
         if (i + 1 < c->n) {
           uint16_t vinc = (uint16_t)(c->a[i + 1] >> 16), n = (uint16_t)c->a[i + 1], ainc = c->v[i + 1];
-          for (uint16_t k = 0; k < n; k++, addr += ainc, v += vinc) gba_poke16(m, addr, v);
+          for (uint16_t k = 0; k < n; k++, addr += ainc, v += vinc) core->poke16(m, addr, v);
           i++;
         }
         break;
-      case 0x6: gba_poke16(m, addr, gba_peek16(m, addr) & v); break;  // AND
-      case 0x7: cond = gba_peek16(m, addr) == v; break;               // if equal
-      case 0x8: gba_poke16(m, addr, v); break;                        // write 16 bits
-      case 0xA: cond = gba_peek16(m, addr) != v; break;               // if not equal
-      case 0xB: cond = gba_peek16(m, addr) > v; break;                // if greater
-      case 0xC: cond = gba_peek16(m, addr) < v; break;                // if less
+      case 0x6: core->poke16(m, addr, core->peek16(m, addr) & v); break;  // AND
+      case 0x7: cond = core->peek16(m, addr) == v; break;               // if equal
+      case 0x8: core->poke16(m, addr, v); break;                        // write 16 bits
+      case 0xA: cond = core->peek16(m, addr) != v; break;               // if not equal
+      case 0xB: cond = core->peek16(m, addr) > v; break;                // if greater
+      case 0xC: cond = core->peek16(m, addr) < v; break;                // if less
       case 0xD: cond = (keys & v) == v; break;                        // if these buttons are held
-      case 0xE: cur = gba_peek16(m, addr); gba_poke16(m, addr, (uint16_t)(cur + v)); break;  // add
-      case 0xF: cond = (gba_peek16(m, addr) & v) != 0; break;         // if any bit
+      case 0xE: cur = core->peek16(m, addr); core->poke16(m, addr, (uint16_t)(cur + v)); break;  // add
+      case 0xF: cond = (core->peek16(m, addr) & v) != 0; break;         // if any bit
       default: return;                                                // 5, 9: GB5 never ships them
     }
     if (cond == 0) i += i + 1 < c->n && c->a[i + 1] >> 28 == 0x4 ? 2 : 1;  // skip the guarded code (a slide is two pairs)
@@ -174,6 +195,14 @@ static void run(void *m, const struct cheat *c, uint16_t keys) {
 }
 
 void cheats_apply(void *m, uint16_t keys) {
+  if (core->cheats_set) {
+    static const char *on[MAX_CHEATS];
+    int n = 0;
+    for (int i = 0; i < count; i++)
+      if (list[i].on) on[n++] = list[i].code;
+    core->cheats_set(m, on, n, gen);  // returns at once while gen is what it applied
+    return;
+  }
   for (int i = 0; i < count; i++)
     if (list[i].on) run(m, &list[i], keys);
 }

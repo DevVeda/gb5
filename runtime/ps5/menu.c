@@ -8,13 +8,15 @@
 #include "card.h"
 #include "ra.h"
 #include "rewind.h"
+#include "netplay.h"
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 
 #include "stb_easy_font.h"
 
-enum { PAD_UP = 0x10, PAD_RIGHT = 0x20, PAD_DOWN = 0x40, PAD_LEFT = 0x80, PAD_L1 = 0x400, PAD_R1 = 0x800, PAD_CIRCLE = 0x2000, PAD_CROSS = 0x4000, PAD_OPTIONS = 0x8 };
+enum { PAD_UP = 0x10, PAD_RIGHT = 0x20, PAD_DOWN = 0x40, PAD_LEFT = 0x80, PAD_L1 = 0x400, PAD_R1 = 0x800, PAD_TRIANGLE = 0x1000,
+       PAD_CIRCLE = 0x2000, PAD_CROSS = 0x4000, PAD_SQUARE = 0x8000, PAD_OPTIONS = 0x8 };
 
 static uint16_t rgb(unsigned r, unsigned g, unsigned b) { return (uint16_t)((b >> 3) << 10 | (g >> 3) << 5 | r >> 3); }
 #define INK rgb(72, 72, 80)        // values, plain text
@@ -54,14 +56,19 @@ static void glyphs(uint16_t *fb, int x, int y, const char *s, uint16_t c) {
   }
 }
 
-// PlayStation button glyphs, 7x7, written in menu text as BTN_CROSS / BTN_CIRCLE.
+// PlayStation button glyphs, 7x7, written in menu text as BTN_CROSS / BTN_CIRCLE / BTN_TRIANGLE / BTN_SQUARE.
 #define BTN_CROSS "\x01"
 #define BTN_CIRCLE "\x02"
-static const char *const glyph_px[3] = {
+#define BTN_TRIANGLE "\x03"
+#define BTN_SQUARE "\x04"
+static const char *const glyph_px[5] = {
     NULL,
     "X.....X" ".X...X." "..X.X.." "...X..." "..X.X.." ".X...X." "X.....X",  // cross
     "..XXX.." ".X...X." "X.....X" "X.....X" "X.....X" ".X...X." "..XXX..",  // circle
+    "...X..." "...X..." "..X.X.." "..X.X.." ".X...X." ".X...X." "XXXXXXX",  // triangle
+    "XXXXXXX" "X.....X" "X.....X" "X.....X" "X.....X" "X.....X" "XXXXXXX",  // square
 };
+#define IS_BTN(c) ((c) >= 1 && (c) <= 4)
 
 static void icon(uint16_t *fb, int x, int y, int which, uint16_t c) {
   for (int i = 0; i < 49; i++)
@@ -73,7 +80,7 @@ static int text_width(const char *s) {
   char run[128];
   int w = 0, n = 0;
   for (;; s++) {
-    if (*s == 1 || *s == 2 || !*s) {
+    if (IS_BTN(*s) || !*s) {
       run[n] = 0;
       w += n ? stb_easy_font_width(run) : 0;
       n = 0;
@@ -90,7 +97,7 @@ static void text(uint16_t *fb, int x, int y, const char *s, uint16_t ink, uint16
   char run[128];
   int n = 0;
   for (;; s++) {
-    if (*s == 1 || *s == 2 || !*s) {
+    if (IS_BTN(*s) || !*s) {
       run[n] = 0;
       if (n) {
         glyphs(fb, x + 1, y + 1, run, shadow);
@@ -118,20 +125,31 @@ static void cursor(uint16_t *fb, int x, int y) {  // ▶, 4 wide, 7 tall
 enum { TAB_GAME, TAB_MULTI, TAB_ACH, TAB_CHEATS, TAB_OPTIONS, TAB_COUNT };
 // Row kinds. Options keep the order OPTIONS shows them in; the sensor ones only where the cartridge has them.
 enum { R_RESUME, R_SAVE, R_LOAD, R_TURBO, R_RESET, R_QUIT,
-       R_PLAYERS, R_MP_AUDIO, R_PLAYER, R_APPLY,
+       R_PLAYERS, R_MP_AUDIO, R_PLAYER, R_APPLY, R_NET_HOST, R_NET_JOIN, R_NET_PEER, R_NET_START, R_NET_LEAVE,
        R_ACH, R_UPDATE, R_CHEAT, R_GAME,
        R_SIZE, R_LCD, R_COLOR, R_SWAP, R_HARDCORE, R_LB_POPUPS, R_RUMBLE, R_SUN, R_GYRO, R_GYRO_SENS, R_TILT_SENS, R_CENTER };
 #define ROWS 7  // rows the body box holds
-#define MAX_ROWS 512
+#define MAX_ROWS (MAX_CHEATS + 8)  // CHEATS: every cheat plus UPDATE
 
 static int open_, tab, sel, picking, prev_buttons, held_frames, slot = 1, slots, ach_count = -1;
 static int tab_sel[TAB_COUNT];  // where the cursor was on each tab: the menu reopens there
 static int cheat_upd;  // CHEATS has its UPDATE row
-static int players = 1, want = 1;  // linked now / on the PLAYERS row
+static int players = 1, want = 1, max_players = 4;  // linked now / on the PLAYERS row / the console's most
 static char status[48];
+// Search (△ on CHEEVOS / CHEATS): each list tab's filter, typed on the on-screen keyboard while `typing`.
+#define FILTER_MAX 20
+static char filt[TAB_COUNT][FILTER_MAX + 1];
+static int typing, key;  // key: the keyboard cell under the cursor; on MULTI it types the host's address
+static int net_ok;       // this console's games can play online (core->net_clock)
+void menu_net(int ok) { net_ok = ok; }
+const char *menu_net_addr(void) { return filt[TAB_MULTI]; }
+static const char keys[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ -'.0123456789";  // 10 x 4
+#define KEY_COLS 10
+#define KEY_ROWS 4
 
 void menu_cheats_updatable(int yes) { cheat_upd = !!yes; }
 void menu_players(int n) { players = want = n; }
+void menu_max_players(int n) { max_players = n < 1 ? 1 : n > 4 ? 4 : n; }
 int menu_players_wanted(void) { return want; }
 void menu_close(void) { open_ = 0; }
 static const char *const *game_names;
@@ -148,7 +166,7 @@ void menu_open(int slots_used, unsigned hw, int multi) {
   if (multi) tab = TAB_MULTI, tab_sel[tab] = 0;
   cart_hw = hw;
   open_ = 1;
-  picking = 0;
+  picking = typing = 0;
   sel = tab_sel[tab];
   if (tab == TAB_ACH) ach_count = ra_list_refresh();
   prev_buttons = ~0u;  // ignore the buttons that opened it until they're let go
@@ -169,12 +187,21 @@ struct row {
   int arrows, grey;
 };
 
+// name (UTF-8) holds the filter, ignoring case; an empty filter holds everything.
+static int match(const char *name, const char *f) {
+  char a[200];
+  if (!f[0]) return 1;
+  text_ascii(a, sizeof a, name);
+  for (char *c = a; *c; c++) if (*c >= 'a' && *c <= 'z') *c -= 32;
+  return strstr(a, f) != NULL;
+}
+
 // The rows the tab now showing has, and in *head the line above them ("" for none).
 static int rows_of(struct row *r, const struct settings *s, int es, const char **head) {
   static const char *const on_off[2][2] = {{"ON", "OFF"}, {"SI", "NO"}}, *const slots_txt[] = {"1", "2", "3"},
                            *const turbo_txt[] = {"X1", "X2", "X4"}, *const players_txt[] = {"1", "2", "3", "4"},
                            *const ab_txt[] = {BTN_CROSS, BTN_CIRCLE}, *const axes[] = {"X+", "X-", "Y+", "Y-", "Z+", "Z-"},
-                           *const size_txt[2][3] = {{"INTEGER X6", "FILL HEIGHT", "16:9"}, {"ENTERO X6", "LLENAR ALTO", "16:9"}},
+                           *const size_txt[2][3] = {{"INTEGER", "FILL HEIGHT", "16:9"}, {"ENTERO", "LLENAR ALTO", "16:9"}},
                            *const mpa_txt[2][3] = {{"TV + PADS", "TV ONLY", "PADS ONLY"}, {"TV + MANDOS", "SOLO TV", "SOLO MANDOS"}};
   static char head_buf[48];
   const char *const *yn = on_off[es];
@@ -186,14 +213,27 @@ static int rows_of(struct row *r, const struct settings *s, int es, const char *
     *head = head_buf;
     for (int i = 0; i < game_count && n < MAX_ROWS; i++) ROW(R_GAME, i, game_names[i]);
   } else if (tab == TAB_GAME) {
+    int online = np_state() != NP_OFF;  // the others' consoles run this game too: nothing that changes it alone
     ROW(R_RESUME, 0, es ? "CONTINUAR" : "RESUME");
-    ROW(R_SAVE, 0, es ? "GUARDAR ESTADO" : "SAVE STATE", slots_txt, 3, slot - 1);
-    ROW(R_LOAD, 0, es ? "CARGAR ESTADO" : "LOAD STATE", slots_txt, 3, slot - 1, .grey = !(slots & 1 << slot) || s->hardcore || players > 1);  // empty slot, hardcore, linked
-    ROW(R_TURBO, 0, "TURBO", turbo_txt, 3, s->turbo == 4 ? 2 : s->turbo == 2 ? 1 : 0);
-    ROW(R_RESET, 0, es ? "REINICIAR" : "RESET");
+    ROW(R_SAVE, 0, es ? "GUARDAR ESTADO" : "SAVE STATE", slots_txt, 3, slot - 1, .grey = online);
+    ROW(R_LOAD, 0, es ? "CARGAR ESTADO" : "LOAD STATE", slots_txt, 3, slot - 1, .grey = !(slots & 1 << slot) || s->hardcore || players > 1 || online);  // empty slot, hardcore, linked
+    ROW(R_TURBO, 0, "TURBO", turbo_txt, 3, s->turbo == 4 ? 2 : s->turbo == 2 ? 1 : 0, .grey = online);
+    ROW(R_RESET, 0, es ? "REINICIAR" : "RESET", .grey = online);
     ROW(R_QUIT, 0, es ? "SALIR" : "QUIT");
+  } else if (tab == TAB_MULTI && np_state() != NP_OFF) {  // online: the room
+    int net = np_state(), host = np_you() == 0;
+    snprintf(head_buf, sizeof head_buf, net == NP_PLAY ? (es ? "ONLINE" : "ONLINE") : host ? (es ? "SALA: %s" : "ROOM: %s") : (es ? "EN LA SALA" : "IN THE ROOM"),
+             np_room_addr());
+    *head = head_buf;
+    for (int p = 0; p < np_count(); p++) {
+      ROW(R_NET_PEER, p, NULL, .grey = !np_name(p)[0]);
+      snprintf(r[n - 1].value, sizeof r[n - 1].value, "%.16s%s", np_name(p)[0] ? np_name(p) : "...", p == np_you() ? (es ? " (TU)" : " (YOU)") : "");
+    }
+    if (net == NP_ROOM && host) ROW(R_NET_START, 0, es ? "EMPEZAR" : "START", .grey = np_count() < 2);
+    if (net == NP_SYNC) ROW(R_NET_PEER, -1, es ? "PREPARANDO LA PARTIDA..." : "SETTING UP THE GAME...", .grey = 1);
+    ROW(R_NET_LEAVE, 0, es ? "SALIR DEL ONLINE" : "LEAVE ONLINE");
   } else if (tab == TAB_MULTI) {
-    ROW(R_PLAYERS, 0, es ? "JUGADORES" : "PLAYERS", players_txt, 4, want - 1);
+    ROW(R_PLAYERS, 0, es ? "JUGADORES" : "PLAYERS", players_txt, max_players, want - 1);
     ROW(R_MP_AUDIO, 0, es ? "SONIDO" : "SOUND", .arrows = 1);
     snprintf(r[n - 1].value, sizeof r[n - 1].value, "%s", mpa_txt[es][s->mp_audio]);
     for (int p = players; p < want && game_count > 1; p++) {  // each new player's game: X opens the list
@@ -201,6 +241,12 @@ static int rows_of(struct row *r, const struct settings *s, int es, const char *
       snprintf(r[n - 1].value, sizeof r[n - 1].value, "%.16s", game_names[game_sel[p]]);
     }
     if (want != players) ROW(R_APPLY, 0, es ? "APLICAR" : "APPLY");
+    if (net_ok) {  // another console through Veda Hub; not in hardcore (RA: softcore only online) nor with players here
+      int no = s->hardcore || players > 1;
+      ROW(R_NET_HOST, 0, es ? "ONLINE: CREAR SALA" : "ONLINE: HOST A ROOM", .grey = no);
+      ROW(R_NET_JOIN, 0, es ? "ONLINE: UNIRSE" : "ONLINE: JOIN", .grey = no);
+      snprintf(r[n - 1].value, sizeof r[n - 1].value, "%.20s", filt[TAB_MULTI]);
+    }
   } else if (tab == TAB_ACH) {
     if (ach_count < 0) *head = es ? "RETROACHIEVEMENTS NO CONECTADO" : "RETROACHIEVEMENTS NOT CONNECTED";
     else if (!ach_count) *head = es ? "ESTE JUEGO NO TIENE LOGROS" : "THIS GAME HAS NO ACHIEVEMENTS";
@@ -211,23 +257,28 @@ static int rows_of(struct row *r, const struct settings *s, int es, const char *
       *head = head_buf;
     }
     for (int i = 0; i < ach_count && n < MAX_ROWS; i++) {
+      if (!match(ra_list_title(i), filt[TAB_ACH])) continue;
       ROW(R_ACH, i, NULL, .grey = !ra_list_unlocked(i));
       snprintf(r[n - 1].value, sizeof r[n - 1].value, "%u", ra_list_points(i));
     }
+    if (filt[TAB_ACH][0]) snprintf(head_buf, sizeof head_buf, es ? "BUSCAR: %s (%d)" : "SEARCH: %s (%d)", filt[TAB_ACH], n), *head = head_buf;
   } else if (tab == TAB_CHEATS) {
     if (s->hardcore) *head = es ? "SIN CHEATS EN HARDCORE" : "NO CHEATS IN HARDCORE";
+    else if (np_state() != NP_OFF) *head = es ? "SIN CHEATS ONLINE" : "NO CHEATS ONLINE";
     else {
       if (!cheats_count()) *head = es ? "NO HAY CHEATS PARA ESTE JUEGO" : "NO CHEATS FOR THIS GAME";
-      if (cheat_upd) ROW(R_UPDATE, 0, es ? "ACTUALIZAR DESDE INTERNET" : "UPDATE FROM THE INTERNET");
-      for (int i = 0; i < cheats_count() && n < MAX_ROWS; i++) ROW(R_CHEAT, i, NULL);
+      if (cheat_upd && !filt[TAB_CHEATS][0]) ROW(R_UPDATE, 0, es ? "ACTUALIZAR DESDE INTERNET" : "UPDATE FROM THE INTERNET");
+      for (int i = 0; i < cheats_count() && n < MAX_ROWS; i++)
+        if (match(cheats_name(i), filt[TAB_CHEATS])) ROW(R_CHEAT, i, NULL);
+      if (filt[TAB_CHEATS][0]) snprintf(head_buf, sizeof head_buf, es ? "BUSCAR: %s (%d)" : "SEARCH: %s (%d)", filt[TAB_CHEATS], n), *head = head_buf;
     }
   } else {
     ROW(R_SIZE, 0, es ? "TAMANO" : "SIZE", .arrows = 1);
     snprintf(r[n - 1].value, sizeof r[n - 1].value, "%s", size_txt[es][s->size]);
     ROW(R_LCD, 0, es ? "FILTRO LCD" : "LCD GRID", yn, 2, !s->lcd);
-    ROW(R_COLOR, 0, es ? "COLOR GBA" : "GBA COLORS", yn, 2, !s->color);
+    ROW(R_COLOR, 0, es ? "COLOR LCD" : "LCD COLORS", yn, 2, !s->color);
     ROW(R_SWAP, 0, es ? "BOTON A" : "A BUTTON", ab_txt, 2, !s->swap_ab);
-    ROW(R_HARDCORE, 0, "HARDCORE", yn, 2, !s->hardcore);
+    ROW(R_HARDCORE, 0, "HARDCORE", yn, 2, !s->hardcore, .grey = np_state() != NP_OFF);
     ROW(R_LB_POPUPS, 0, es ? "AVISOS CLASIF." : "LB ALERTS", yn, 2, !s->lb_popups);
     if (cart_hw & HW_RUMBLE) ROW(R_RUMBLE, 0, es ? "VIBRACION" : "RUMBLE", yn, 2, !s->rumble);
     if (cart_hw & HW_LIGHT) { ROW(R_SUN, 0, es ? "SOL" : "SUN", .arrows = 1); snprintf(r[n - 1].value, 8, "%d", s->sun); }
@@ -259,14 +310,36 @@ int menu_input(uint32_t b, struct settings *s) {
 
 static int menu_input_(uint32_t b, struct settings *s) {
   if (prev_buttons == ~0u) {  // wait for every button to be released after opening
-    if (b & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT | PAD_CROSS | PAD_CIRCLE | PAD_OPTIONS | PAD_L1 | PAD_R1 | 0x300)) return MENU_NONE;
+    if (b & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT | PAD_CROSS | PAD_CIRCLE | PAD_TRIANGLE | PAD_SQUARE | PAD_OPTIONS | PAD_L1 | PAD_R1 | 0x300)) return MENU_NONE;
     prev_buttons = 0;
   }
   uint32_t press = b & ~prev_buttons;
-  // held up/down repeats after ~1/3 s, every 6 frames
-  held_frames = b & (PAD_UP | PAD_DOWN) ? held_frames + 1 : 0;
-  if (held_frames > 20 && held_frames % 6 == 0) press |= b & (PAD_UP | PAD_DOWN);
+  // a held d-pad repeats after ~1/3 s, every 6 frames
+  held_frames = b & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT) ? held_frames + 1 : 0;
+  if (held_frames > 20 && held_frames % 6 == 0) press |= b & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT);
   prev_buttons = b;
+
+  if (typing) {  // the search keyboard: d-pad moves, ✕ types, □ deletes, △ clears, ○ / OPTIONS back to the list
+    char *f = filt[tab];
+    size_t len = strlen(f);
+    int x = key % KEY_COLS, y = key / KEY_COLS;
+    if (press & PAD_LEFT) x = (x + KEY_COLS - 1) % KEY_COLS;
+    if (press & PAD_RIGHT) x = (x + 1) % KEY_COLS;
+    if (press & PAD_UP) y = (y + KEY_ROWS - 1) % KEY_ROWS;
+    if (press & PAD_DOWN) y = (y + 1) % KEY_ROWS;
+    key = y * KEY_COLS + x;
+    if (press & PAD_CROSS && len < FILTER_MAX && (len || keys[key] != ' ')) f[len] = keys[key], f[len + 1] = 0;
+    if (press & PAD_SQUARE && len) f[len - 1] = 0;
+    if (press & PAD_TRIANGLE) f[0] = 0;
+    if (press & (PAD_CIRCLE | PAD_OPTIONS)) {
+      while ((len = strlen(f)) && f[len - 1] == ' ') f[len - 1] = 0;  // a trailing space would match nothing useful
+      typing = 0;
+      if (tab == TAB_MULTI) return f[0] ? MENU_NET_JOIN : MENU_NONE;  // the address is typed: join
+      sel = 0;
+    }
+    return MENU_NONE;
+  }
+  if (!picking && press & PAD_TRIANGLE && (tab == TAB_ACH || (tab == TAB_CHEATS && !s->hardcore))) { typing = 1; return MENU_NONE; }
 
   if (picking) {
     if (press & PAD_CIRCLE) { sel = 2 + picking - players; picking = 0; return MENU_NONE; }  // back on that player's row
@@ -289,6 +362,10 @@ static int menu_input_(uint32_t b, struct settings *s) {
   int dir = press & PAD_LEFT ? -1 : press & PAD_RIGHT ? 1 : 0;
   int cross = !!(press & PAD_CROSS);
   struct row *r = &rows[sel];
+  if (dir && (r->id == R_ACH || r->id == R_CHEAT || r->id == R_GAME || r->id == R_UPDATE)) {  // long lists: ← / → jump 10
+    sel = clamp(sel + 10 * dir, 0, count - 1);
+    return MENU_NONE;
+  }
   // ✕ on a row with a choice moves it on, as right does
   int step = dir ? dir : cross && (r->opt || r->arrows) && r->id != R_SAVE && r->id != R_LOAD ? 1 : 0;
 
@@ -296,16 +373,20 @@ static int menu_input_(uint32_t b, struct settings *s) {
     case R_RESUME: if (cross) { open_ = 0; return MENU_CLOSED; } break;
     case R_SAVE: case R_LOAD:
       if (dir) slot = (slot - 1 + dir + 3) % 3 + 1;
-      if (cross && r->id == R_SAVE) { open_ = 0; return MENU_SAVE_STATE; }
+      if (cross && r->id == R_SAVE && !r->grey) { open_ = 0; return MENU_SAVE_STATE; }
       if (cross && !r->grey) { open_ = 0; return MENU_LOAD_STATE; }  // not empty, not hardcore, not linked
       break;
-    case R_TURBO: if (step) s->turbo = (int[]){1, 2, 4}[(r->val + step + 3) % 3]; break;
-    case R_RESET: if (cross) { open_ = 0; return MENU_RESET; } break;
+    case R_TURBO: if (step && !r->grey) s->turbo = (int[]){1, 2, 4}[(r->val + step + 3) % 3]; break;
+    case R_RESET: if (cross && !r->grey) { open_ = 0; return MENU_RESET; } break;
     case R_QUIT: if (cross) { open_ = 0; return MENU_QUIT; } break;
-    case R_PLAYERS: if (step) want = clamp(want + step, 1, 4); break;
+    case R_PLAYERS: if (step) want = clamp(want + step, 1, max_players); break;
     case R_MP_AUDIO: if (step) s->mp_audio = (s->mp_audio + step + MP_AUDIO_COUNT) % MP_AUDIO_COUNT; break;
     case R_PLAYER: if (cross) { picking = r->arg; sel = game_sel[picking]; status[0] = 0; } break;
     case R_APPLY: if (cross) return MENU_PLAYERS; break;  // stays open: main may put a status line
+    case R_NET_HOST: if (cross && !r->grey) return MENU_NET_HOST; break;
+    case R_NET_JOIN: if (cross && !r->grey) { typing = 1; key = 30; status[0] = 0; } break;  // the keyboard, on 0
+    case R_NET_START: if (cross && !r->grey) return MENU_NET_START; break;
+    case R_NET_LEAVE: if (cross) return MENU_NET_LEAVE; break;
     case R_GAME: if (cross) { game_sel[picking] = r->arg; sel = 2 + picking - players; picking = 0; } break;
     case R_UPDATE: if (cross) return MENU_UPDATE_CHEATS; break;
     case R_CHEAT: if (cross) cheats_toggle(r->arg); break;
@@ -321,7 +402,7 @@ static int menu_input_(uint32_t b, struct settings *s) {
     case R_TILT_SENS: if (step) s->tilt_sens = clamp(s->tilt_sens + step, 1, 10); break;
     case R_CENTER: if (cross) return MENU_RECENTER; break;
     case R_HARDCORE:  // on: main resets the game (RetroAchievements' rule), so back to it
-      if (!step) break;
+      if (!step || np_state() != NP_OFF) break;  // online stays casual: RetroAchievements' softcore
       s->hardcore = !s->hardcore;
       if (s->hardcore) open_ = 0;
       return MENU_HARDCORE;
@@ -362,7 +443,26 @@ void menu_draw(uint16_t *fb, const struct settings *s, int es) {
   // body: the head line, then the rows on the grey band, the one under the cursor on white
   box(fb, 4, 36, 232, 122);
   rect(fb, 8, 40, 224, 114, BAND);
+  if (typing) {  // the search keyboard, after Pokémon's naming screen: what's typed on white, the keys below
+    rect(fb, 8, 40, 224, 15, PAPER);
+    snprintf(line, sizeof line, tab == TAB_MULTI ? (es ? "IP DEL ANFITRION: %s_" : "HOST'S IP: %s_") : es ? "BUSCAR: %s_" : "SEARCH: %s_", filt[tab]);
+    text(fb, 14, 44, line, LABEL, LABEL_SH);
+    for (int k = 0; k < KEY_COLS * KEY_ROWS; k++) {
+      int kx = 22 + k % KEY_COLS * 20, ky = 60 + k / KEY_COLS * 15;
+      char c[2] = {keys[k] == ' ' ? '_' : keys[k], 0};  // the space key shows as _
+      if (k == key) { rect(fb, kx - 5, ky - 3, 17, 13, PAPER); cursor(fb, kx - 4, ky); }
+      text(fb, kx + 2, ky, c, k == key ? HOT : INK, k == key ? HOT_SH : SHADOW);
+    }
+    label(fb, 14, 124, es ? BTN_CROSS " LETRA  " BTN_SQUARE " BORRAR  " BTN_TRIANGLE " BORRAR TODO" : BTN_CROSS " TYPE  " BTN_SQUARE " DELETE  " BTN_TRIANGLE " CLEAR");
+    label(fb, 14, 139, es ? BTN_CIRCLE " VOLVER A LA LISTA" : BTN_CIRCLE " BACK TO THE LIST");
+    return;
+  }
+  if (!picking && (tab == TAB_ACH || (tab == TAB_CHEATS && !s->hardcore))) {  // what the long lists' buttons do, at the bottom
+    const char *hint = es ? BTN_TRIANGLE " BUSCAR   < > 10" : BTN_TRIANGLE " SEARCH   < > 10";
+    text(fb, 226 - text_width(hint), 146, hint, RIM, BAND);
+  }
   int lead = head[0] ? 1 : 0, desc = tab == TAB_ACH && !picking && sel < n ? 2 : 0;  // achievements: 2 rows for the description
+  int ach = desc ? rows[sel].arg : 0;  // the achievement under the cursor (the list may be filtered)
   int vis = ROWS - lead - desc - (status[0] != 0), top = sel >= vis ? sel - vis + 1 : 0;
   if (lead) label(fb, 14, 44, head);
   for (int k = 0; k < vis && top + k < n; k++) {
@@ -370,7 +470,7 @@ void menu_draw(uint16_t *fb, const struct settings *s, int es) {
     int ry = 40 + (k + lead) * 15, ty = ry + 4;
     if (top + k == sel) { rect(fb, 8, ry, 224, 15, PAPER); cursor(fb, 11, ty); }
     const char *name = r->name;
-    if (r->id == R_PLAYER) snprintf(line, sizeof line, es ? "JUGADOR %d" : "PLAYER %d", r->arg + 1), name = line;
+    if (r->id == R_PLAYER || (r->id == R_NET_PEER && r->arg >= 0)) snprintf(line, sizeof line, es ? "JUGADOR %d" : "PLAYER %d", r->arg + 1), name = line;
     if (r->id == R_CHEAT) snprintf(line, sizeof line, "[%c] %.40s", cheats_enabled(r->arg) ? 'X' : ' ', cheats_name(r->arg)), name = line;
     if (r->id == R_ACH) text_ascii(txt, sizeof txt, ra_list_title(r->arg)), snprintf(line, sizeof line, "%s", txt), name = line;
     if (r->id == R_GAME) snprintf(line, sizeof line, "%.40s", r->name), name = line;
@@ -398,8 +498,8 @@ void menu_draw(uint16_t *fb, const struct settings *s, int es) {
   if (desc) {  // the achievement's description, two lines at most, plus measured progress
     int by = 40 + (ROWS - desc - (status[0] != 0)) * 15 + 2;
     rect(fb, 8, by - 2, 224, 1, RIM);
-    text_ascii(txt, sizeof txt, ra_list_desc(sel));
-    const char *prog = ra_list_progress(sel);
+    text_ascii(txt, sizeof txt, ra_list_desc(ach));
+    const char *prog = ra_list_progress(ach);
     int avail = 200 - (prog[0] ? text_width(prog) + 8 : 0);  // keep the progress clear of the text
     char *p = txt;
     for (int l = 0; l < 2 && *p; l++) {

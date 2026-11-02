@@ -77,7 +77,7 @@
 <main id="build">
   <form id="f">
     <h1 data-t="title"></h1>
-    <label><span data-t="rom"></span> <input type="file" name="rom" accept=".gba,.agb,.zip" required></label>
+    <label><span data-t="rom"></span> <input type="file" name="rom" accept=".gba,.agb,.gb,.gbc,.zip" required></label>
     <div id="cheats" class="hint"></div>
     <label><span data-t="name"></span> <input type="text" name="name" data-tp="name_ph"></label>
     <label><span data-t="icon"></span> <input type="file" name="icon" accept="image/*"></label>
@@ -151,6 +151,16 @@
       <p class="hint" data-t="bios_hint"></p>
       <button type="button" class="alt" id="biosRemove" data-t="bios_remove" hidden></button>
     </fieldset>
+    <fieldset class="opts">
+      <legend data-t="gbios_legend"></legend>
+      <p class="hint" id="biosState_gbc"></p>
+      <label><span data-t="bios_gbc"></span> <input type="file" name="bios_gbc" accept=".bin,.rom,.gbc"></label>
+      <button type="button" class="alt" id="biosRemove_gbc" data-t="bios_remove" hidden></button>
+      <p class="hint" id="biosState_gb"></p>
+      <label><span data-t="bios_gb"></span> <input type="file" name="bios_gb" accept=".bin,.rom,.gb"></label>
+      <button type="button" class="alt" id="biosRemove_gb" data-t="bios_remove" hidden></button>
+      <p class="hint" data-t="gbios_hint"></p>
+    </fieldset>
     <button type="submit" data-t="save_btn"></button>
     <div id="sMsg" class="hint"></div>
   </form>
@@ -161,16 +171,20 @@ const T = {
     nav_build: 'Crear', nav_settings: 'Ajustes', opts_where: 'Las opciones del Veda Menu (tamaño, botón A…), la BIOS y la clave de SteamGridDB están en Ajustes.',
     key: 'API key de SteamGridDB', key_hint: 'Para buscar iconos y heroes. Se consigue gratis con una cuenta en', key_set: 'guardada (escribe otra para cambiarla)',
     save_btn: 'Guardar', saved: 'Guardado', opts: 'Opciones al iniciar cada juego (en el juego se cambian en el Veda Menu, L2+R2)',
-    title: 'GB5', rom: 'ROM (.gba o .zip)', name: 'Nombre en el menú', name_ph: 'sale del nombre del archivo si lo dejas vacío',
+    title: 'GB5', rom: 'ROM (.gba, .gb, .gbc o .zip)', name: 'Nombre en el menú', name_ph: 'sale del nombre del archivo si lo dejas vacío',
     icon: 'Icono propio (cuadrado, sale a 512×512)', hero: 'Hero propio, fondo al seleccionar (16:9; un banner se recorta al centro)',
     launch: 'Fondo al lanzar (opcional, si no usa el hero)', music: 'Música (.at9, 48 kHz, máx 2 MiB)',
     music_hint: 'El navegador no puede reproducir AT9; sólo se valida al construir.',
     save: 'Partida guardada (.sav, opcional)', save_hint: 'De otro emulador (mGBA, VBA…) o de tu cartucho. Al subir a la PS5 reemplaza la partida que tenga allí.',
-    bios: 'Tu propio volcado (16 KB)', bios_hint: 'Opcional. Con BIOS, los juegos arrancan con la intro de GBA; se usa en todos los que construyas.',
+    bios: 'Tu propio volcado (16 KB)', bios_hint: 'Opcional. Con BIOS, los juegos de GBA arrancan con su intro; se usa en todos los que construyas.',
     bios_legend: 'BIOS de GBA', bios_none: 'Sin BIOS: los juegos arrancan directo.', bios_ok: 'BIOS guardada (la oficial de GBA).',
     bios_other: 'BIOS guardada, pero no es la oficial de GBA: puede que no arranque.', bios_remove: 'Quitar BIOS',
+    gbios_legend: 'BIOS de Game Boy / Game Boy Color', bios_gbc: 'Game Boy Color (2304 bytes)', bios_gb: 'Game Boy (256 bytes)',
+    gbios_hint: 'Opcional, tus propios volcados. Los juegos en color arrancan con la de Game Boy Color; los de Game Boy original con la de Game Boy (y corren en una Game Boy: verde o gris) o, sin ella, con la de Game Boy Color. Sin ninguna, la intro libre de SameBoy.',
+    gbc_none: 'Game Boy Color: sin BIOS.', gbc_ok: 'Game Boy Color: BIOS guardada (la oficial).', gbc_other: 'Game Boy Color: BIOS guardada, pero no es la oficial.',
+    gb_none: 'Game Boy: sin BIOS.', gb_ok: 'Game Boy: BIOS guardada (la oficial).', gb_other: 'Game Boy: BIOS guardada, pero no es la oficial.',
     size: 'Tamaño', size_169: '16:9 (pantalla completa)', size_fill: 'Llenar alto',
-    size_pixel: 'Entero ×6 (píxeles perfectos)', abtn: 'Botón A', cross: '✕', circle: '○', lcd: 'Filtro LCD', colors: 'Colores de GBA', hardcore: 'Modo hardcore (RetroAchievements)',
+    size_pixel: 'Entero (×6 GBA, ×7 Game Boy: píxeles perfectos)', abtn: 'Botón A', cross: '✕', circle: '○', lcd: 'Filtro LCD', colors: 'Colores de la pantalla (GBA / GBC)', hardcore: 'Modo hardcore (RetroAchievements)',
     hardcore_hint: 'Sin cargar estados, rebobinar ni cheats. Activarlo dentro del juego lo reinicia. Los logros hardcore cuentan cuando RetroAchievements apruebe GB5.',
     lb_popups: 'Clasificaciones (leaderboards) en pantalla: avisos (iniciado, fallido, enviado, puesto) y marcadores',
     mp_audio: 'Sonido con 2+ jugadores', mpa_tv_pads: 'TV (jugador 1) + mandos (los demás)', mpa_tv: 'Solo TV (jugador 1)',
@@ -193,16 +207,20 @@ const T = {
     nav_build: 'Create', nav_settings: 'Settings', opts_where: 'The Veda Menu options (size, A button…), the BIOS and the SteamGridDB key are in Settings.',
     key: 'SteamGridDB API key', key_hint: 'For finding icons and heroes. Free with an account at', key_set: 'saved (type another to change it)',
     save_btn: 'Save', saved: 'Saved', opts: 'Options every game starts with (in game: Veda Menu, L2+R2)',
-    title: 'GB5', rom: 'ROM (.gba or .zip)', name: 'Name on the home screen', name_ph: 'taken from the file name if left empty',
+    title: 'GB5', rom: 'ROM (.gba, .gb, .gbc or .zip)', name: 'Name on the home screen', name_ph: 'taken from the file name if left empty',
     icon: 'Your own icon (square, becomes 512×512)', hero: 'Your own hero, background when selected (16:9; a banner is centre-cropped)',
     launch: 'Launch background (optional, else the hero)', music: 'Music (.at9, 48 kHz, 2 MiB max)',
     music_hint: "Browsers can't play AT9; it's only checked when building.",
     save: 'Save file (.sav, optional)', save_hint: 'From another emulator (mGBA, VBA…) or your cartridge. Uploading to the PS5 replaces the save there.',
-    bios: 'Your own dump (16 KB)', bios_hint: 'Optional. With a BIOS, games boot with the GBA intro; every game you build gets it.',
+    bios: 'Your own dump (16 KB)', bios_hint: 'Optional. With a BIOS, GBA games boot with its intro; every game you build gets it.',
     bios_legend: 'GBA BIOS', bios_none: 'No BIOS: games boot straight in.', bios_ok: 'BIOS saved (the official GBA one).',
     bios_other: "BIOS saved, but it isn't the official GBA one: it may not boot.", bios_remove: 'Remove BIOS',
+    gbios_legend: 'Game Boy / Game Boy Color BIOS', bios_gbc: 'Game Boy Color (2304 bytes)', bios_gb: 'Game Boy (256 bytes)',
+    gbios_hint: 'Optional, your own dumps. Colour games boot with the Game Boy Color one; original Game Boy games with the Game Boy one (and then run on a Game Boy: green or grey) or, without it, the Game Boy Color one. With neither, SameBoy\'s free intro.',
+    gbc_none: 'Game Boy Color: no BIOS.', gbc_ok: 'Game Boy Color: BIOS saved (the official one).', gbc_other: "Game Boy Color: BIOS saved, but it isn't the official one.",
+    gb_none: 'Game Boy: no BIOS.', gb_ok: 'Game Boy: BIOS saved (the official one).', gb_other: "Game Boy: BIOS saved, but it isn't the official one.",
     size: 'Size', size_169: '16:9 (full screen)', size_fill: 'Fill height',
-    size_pixel: 'Integer ×6 (pixel perfect)', abtn: 'A button', cross: '✕', circle: '○', lcd: 'LCD grid', colors: 'GBA colours', hardcore: 'Hardcore mode (RetroAchievements)',
+    size_pixel: 'Integer (×6 GBA, ×7 Game Boy: pixel perfect)', abtn: 'A button', cross: '✕', circle: '○', lcd: 'LCD grid', colors: 'Screen colours (GBA / GBC)', hardcore: 'Hardcore mode (RetroAchievements)',
     hardcore_hint: 'No state loading, rewind or cheats. Turning it on in game resets it. Hardcore unlocks count once RetroAchievements approves GB5.',
     lb_popups: 'Leaderboards on screen: alerts (started, failed, submitted, rank) and trackers',
     mp_audio: 'Sound with 2+ players', mpa_tv_pads: 'TV (player 1) + controllers (the others)', mpa_tv: 'TV only (player 1)',
@@ -298,7 +316,7 @@ async function showCheats(file) {
   box.textContent = t('cheats_look');
   let url = '/api/cheats?name=' + encodeURIComponent(file.name);
   if (!/\.zip$/i.test(file.name)) {  // a plain ROM: send its header, for the revision check
-    const hdr = new Uint8Array(await file.slice(0, 0xC0).arrayBuffer());
+    const hdr = new Uint8Array(await file.slice(0, 0x150).arrayBuffer());  // GBA header, or Game Boy's (0x100-0x14F)
     url += '&hdr=' + encodeURIComponent(btoa(String.fromCharCode(...hdr)));
   }
   try {
@@ -447,7 +465,7 @@ function fillSettings(d) {
   s.sgdb_key.value = '';
   s.sgdb_key.placeholder = keySet ? t('key_set') : '';
   bios = d;
-  s.bios.value = '';
+  s.bios.value = s.bios_gb.value = s.bios_gbc.value = '';
   drawBios();
 }
 let bios = null;
@@ -455,6 +473,10 @@ function drawBios() {
   if (!bios) return;
   $('biosState').textContent = t(!bios.bios_set ? 'bios_none' : bios.bios_official ? 'bios_ok' : 'bios_other');
   $('biosRemove').hidden = !bios.bios_set;
+  for (const k of ['gb', 'gbc']) {
+    $('biosState_' + k).textContent = t(k + (!bios['bios_' + k + '_set'] ? '_none' : bios['bios_' + k + '_official'] ? '_ok' : '_other'));
+    $('biosRemove_' + k).hidden = !bios['bios_' + k + '_set'];
+  }
 }
 async function postSettings(body) {
   const m = $('sMsg');
@@ -467,11 +489,13 @@ async function postSettings(body) {
   } catch (err) { m.className = 'err'; m.textContent = String(err.message || err); }
 }
 $('biosRemove').onclick = () => postSettings({ bios_remove: true });
+for (const k of ['gb', 'gbc']) $('biosRemove_' + k).onclick = () => postSettings({ bios_remove: k });
 s.addEventListener('submit', async e => {
   e.preventDefault();
   const body = { size: s.size.value, a_button: s.a_button.value, lcd: s.lcd.checked, gba_colors: s.gba_colors.checked, hardcore: s.hardcore.checked, lb_popups: s.lb_popups.checked, mp_audio: s.mp_audio.value,
                  sgdb_key: s.sgdb_key.value.trim() };
   if (s.bios.files[0]) body.bios = (await b64(s.bios.files[0])).data;
+  for (const k of ['gb', 'gbc']) if (s['bios_' + k].files[0]) body['bios_' + k] = (await b64(s['bios_' + k].files[0])).data;
   postSettings(body);
 });
 api('/api/settings').then(fillSettings).catch(err => { $('sMsg').className = 'err'; $('sMsg').textContent = String(err.message || err); });

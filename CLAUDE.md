@@ -1,6 +1,6 @@
 # GB5
 
-Turns a Game Boy Advance ROM into a native PS5 title (jailbroken console). Two front ends over one
+Turns a Game Boy Advance, Game Boy or Game Boy Color ROM into a native PS5 title (jailbroken console). Two front ends over one
 script: a CLI and a local web UI. Machine-specific facts (console IP, local paths) live in
 `CLAUDE.local.md`, which is not in git.
 
@@ -49,6 +49,10 @@ assets/logo.svg        logo: README, favicon (served at /logo.svg)
 mksys.c + third_party/ icon0.png (512²) and pic0/pic1.dds (3840×2160 BC7, DX10, no mips) from images
 runtime/               the PS5 title (one eboot.bin for every game)
   src/lib.rs           gba_rt: C API over gba-core (no_std + alloc, panic=abort)
+  ps5/core.h           struct core: the machine main/ra/cheats/rewind call (gba_core in main.c, gb_core in gb.c)
+  ps5/net.c, netplay.c online link cable: Veda Hub's room bus (127.0.0.1:8046), input lockstep (see Online below)
+  mac/                 GB5 for the Mac, test build only (SDL2): gb.c + netplay in a window; mac/build.sh -> runtime/target/mac/gb5-mac
+  ps5/gb.c             Game Boy / GBC on SameBoy (CGB-E model for every game, SameBoy's free boot ROM via .incbin)
   ps5/main.c           video (tiled RGBA 1920×1080), audio, DualSense, save states, main loop
   ps5/menu.c|h         Veda Menu (L2+R2, tabs GAME/MULTI/CHEEVOS/CHEATS/OPTIONS), settings.txt, rewind screen
   ps5/ra.c|h           RetroAchievements (rcheevos rc_client) through RA Hub
@@ -56,7 +60,8 @@ runtime/               the PS5 title (one eboot.bin for every game)
   ps5/cheats.c|h       CodeBreaker engine, in-console cheat update
   ps5/rewind.c|h       rewind ring (120 snapshots, 1 per second)
   vendor/gba-core/src/link.rs  link cable (SIO multiplayer) + lockstep of 2-4 machines (gba_link_* in src/lib.rs)
-  vendor/              gba-core + armv4t (patched, see vendor/README.md), rcheevos v12.5.0, stb
+  vendor/              gba-core + armv4t (patched, see vendor/README.md), SameBoy v1.0.4 (Core/ + BootROMs/cgb_boot.bin,
+                       assembled with rgbds: `brew install rgbds`, `make bootroms`), rcheevos v12.5.0, stb
   overrides.tsv        save type / hardware per game (from mGBA, MPL-2.0)
   build.sh             cargo (host) + Docker image `ps5title` (link + fake-sign)
   dist/                prebuilt eboot.bin + sce_module/libc.prx: COMMITTED, the release packages them
@@ -81,7 +86,17 @@ Not in git: `out/` (built titles), `ROMS/`, `bios/`, `cheatdb/` (cache), `settin
   `cheats_on.txt`, `ra_pending.txt`, `ra_*_<rauser>.json`. Those files found in the title folder itself
   (older GB5, or `--save` via deploy) move to the first user who opens the game (`user_files()` in main.c).
 - **Title ID:** `GBA` + region letter + 5 digits, from the game code. Codes with digits use 88000–99999.
-  Homebrew without a code: `GBAX` + a number from the ROM.
+  Homebrew without a code: `GBAX` + a number from the ROM. Game Boy / GBC: `GBC` + `J`/`E` (0x14A) + crc32 % 100000.
+- **Game Boy / GBC:** gb5.py writes `game.gb` instead of `game.gba`; main.c picks `gb_core` when `/app0/game.gb` is
+  there. BIOS: `bios/gbc_bios.bin` (2304 B) for colour games, `bios/gb_bios.bin` (256 B) for DMG-only ones (then the
+  DMG-B model; colours = DMG green / grey palette), else the GBC one, else SameBoy's embedded CGB boot ROM. Cheats:
+  libretro `cht/Nintendo - Game Boy[ Color]` (cached in `cheatdb/gb|gbc/`, listed through the git trees API: contents
+  stops at 1000), GameShark/Game Genie applied by SameBoy (`core->cheats_set`); in-console UPDATE through Veda Hub
+  `/cheats?s=gb|gbc` (cheats_src.txt: name, then folder; needs Veda Hub with that change). Verified on console. Installed on console: 7 Pokémon GB/GBC titles (GBCE*/GBCJ50123). Picture 160x144 (integer x7); the menu and rewind screen stay 240x160 (`picture()`,
+  `as240()`). User-Agent core segment is `core->ua` (`SameBoy/1.0.4` for GB). Link cable: 2 Game Boys
+  (`core->link_*`, SameBoy's serial callbacks, lockstep by GB_run like its libretro core; each joining title boots with
+  its own bios.bin); the menu is full screen over a linked GB. MBC5 rumble and MBC7 tilt go to the DualSense (tilt
+  sign as the GBA sensor's, untested on a game). Host test: assemble a ROM with rgbasm, link gb.c + Core/*.c.
 - **Deploy:** FTP (port 2121) uploads only changed files (sha256 record in `out/<ID>.deployed.json`).
   Changed `sce_sys` art means reinstall. `register.elf` goes to elfldr and reads `/data/gb5/register.txt`,
   then talks to ShadowMountPlus (≥1.7beta9, API on 127.0.0.1:10101 only). The console's FTP answers
@@ -90,7 +105,7 @@ Not in git: `out/` (built titles), `ROMS/`, `bios/`, `cheatdb/` (cache), `settin
   `settings.txt` written by the in-game menu, which always wins.
 - **Settings tab:** Veda Menu start options (size, A button, LCD, GBA colours, hardcore, leaderboard alerts, multiplayer sound), SteamGridDB key
   (never sent back to the page, only `sgdb_key_set`), GBA BIOS (saved as `bios/gba_bios.bin`, 16 KB,
-  md5 check for the official one).
+  md5 check for the official one), Game Boy / GBC boot ROMs (`bios/gb_bios.bin` 256 B, `bios/gbc_bios.bin` 2304 B).
 - **Web build:** "Create and download .zip" builds, then the browser downloads `<name>_<ID>.zip` from
   `/api/zip`. "Create and upload to the PS5" deploys. The server binds 127.0.0.1 only; a packaged app
   falls back to a free port if 8080 is taken.
@@ -103,8 +118,35 @@ Not in git: `out/` (built titles), `ROMS/`, `bios/`, `cheatdb/` (cache), `settin
 - **Saves:** every type (SRAM 32 KB mirrored, Flash 64/128, EEPROM 512/8K, RTC). `.sav` import.
 - **Cartridge hardware → DualSense:** gyro, tilt, rumble (scePadSetVibration mode 2), solar sensor on
   the touchpad.
-- **Picture sizes:** integer ×6 (1440×960, exact), fill height (×6.75), 16:9 (×8 × ×6.75, stretched).
+- **Picture sizes:** integer (GBA ×6 1440×960, GB ×7 1120×1008), fill height (GBA ×6.75, GB ×7.5), 16:9 (stretched).
   Nearest neighbour.
+
+## Online (netplay)
+
+- Protocol: veda-hub repo `docs/netplay.md` (bus) and `docs/gb5-netplay.md` (what GB5 does). Veda Hub only forwards;
+  GB5's DATA messages are in `netplay.c`'s header ('C' config, 'I' info, 'S' save pieces, 'K' keys, 'H' check, 'X' abort).
+- Every console runs every player's machine (`core->link_new`), only buttons travel: frame n runs once all keys for n
+  are in, each console sends its keys for n + 2 (fixed delay). State hash every 60 frames: desync = nothing saved.
+- No restart: each player sends a save state of their game as it is ('S' pieces), every console loads it into that
+  player's machine; at the end the local game goes on from its online machine's state (`net_finish`). While in the
+  room the menu stays open, so the solo game can't move past the state it sent. (docs/gb5-netplay.md asked for a
+  clean boot: GB5 deliberately differs, the state is the same bytes on every console.)
+- The `host` message also carries `title` and `icon` (RA's game title, ≤60 bytes UTF-8 JSON-escaped, and badge id,
+  from `ra_game()`) when RA identified the game, else `title` from the ROM header (GB 0x134, 16/11 bytes; GBA 0xA0,
+  12) and no icon; `max` is `core->max_players`.
+- Peer leaves mid-game: no menu, a toast ("... (cable unplugged)"), the game goes on alone from its online state and
+  sees the cable pulled; MULTI doesn't auto-open until the game stops looking. Errors before playing go to the menu.
+- Veda Hub's `game` is `gb5-net-2` (GB5's netplay version), not the ROM: Red↔Blue meet, and each console finds every
+  player's game / bios.bin by MD5 among its titles (`/data/homebrew`, Mac: the title folder's parent) or aborts
+  ("rom:<name>"). Saves travel; ROMs and boot ROMs never do.
+- Determinism: `core->net_clock` (GB only; GBA NULL = no online). SameBoy is built with `-Dtime=gb5_time`: online its
+  RTC is the host's start time + cycles run; `GB_random_seed` from the host. Online blocks states, rewind, turbo,
+  cheats, reset, hardcore (menu greys them; RA reads the paused solo machine, so nothing unlocks online).
+- Menu: MULTI > ONLINE: HOST A ROOM / JOIN (the search keyboard types the IP into `filt[TAB_MULTI]`), then the room
+  (players, START for the host, LEAVE ONLINE). At the end `net_finish()` puts this player's save back into game.sav.
+- Tests: headless harness (two processes + two vedanets: `vedanet` and `vedanet -l 28046 -p 28047`), Red↔Blue and
+  Gold↔Silver 1-2 min of random keys: identical RAM, no desync; missing ROM aborts both sides. Mac window:
+  `runtime/target/mac/gb5-mac out/<ID> --host` / `--join 127.0.0.1:8047 --hub 127.0.0.1:28046`. Not yet on console.
 
 ## RetroAchievements
 

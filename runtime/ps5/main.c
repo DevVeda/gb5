@@ -1,5 +1,5 @@
 // GB5 title frontend: gba_rt (the GBA) -> VideoOut, AudioOut, DualSense.
-// The title folder (/app0 while it runs) holds game.gba; each PS5 user's battery save, states and options
+// The title folder (/app0 while it runs) holds game.gba (or game.gb, core.h); each PS5 user's battery save, states and options
 // go to /app0/user/<user id>/.
 // VideoOut copy after an earlier port of ours (itself after PSXS5's ps5_video.c, GPL-3.0-or-later);
 // pad and audio declarations as PS5_VulkanTemplate's ps5/src/platform.c (MIT) drives them.
@@ -19,9 +19,11 @@
 
 #include "card.h"
 #include "cheats.h"
+#include "core.h"
 #include "menu.h"
 #include "ra.h"
 #include "rewind.h"
+#include "netplay.h"
 
 // gba_rt (runtime/src/lib.rs)
 void *gba_new(const uint8_t *rom, size_t len);
@@ -43,6 +45,23 @@ void gba_link_frame(void *l, const uint16_t *keys);
 const uint16_t *gba_link_fb(const void *l, size_t i);
 void gba_link_free(void *l);  // unlinks; the machines stay
 int gba_link_seeking(const void *m);  // 1: alone in multiplayer mode, the game wants a cable
+uint32_t gba_ra_read(const void *m, uint32_t addr, uint8_t *out, uint32_t n);
+uint16_t gba_peek16(void *m, uint32_t addr);
+void gba_poke16(void *m, uint32_t addr, uint16_t v);
+void gba_poke8(void *m, uint32_t addr, uint8_t v);
+
+#ifndef CORE_VERSION
+#define CORE_VERSION "0.0.0"  // build.sh passes vendor/gba-core/Cargo.toml's version
+#endif
+static void *gba_make(const uint8_t *rom, size_t len, const uint8_t *bios, size_t bios_len) {
+  return bios ? gba_new_bios(rom, len, bios, bios_len) : gba_new(rom, len);
+}
+const struct core gba_core = {"gba-core/" CORE_VERSION, 240, 160, gba_make, gba_free, gba_frame, gba_audio, gba_save, gba_load_save,
+                              gba_save_kind, gba_hw, gba_hw_input, gba_hw_rumble, gba_state_save, gba_state_free, gba_state_load,
+                              gba_ra_read, gba_peek16, gba_poke16, gba_poke8, NULL, NULL,
+                              "game.gba", 4, gba_link_new, gba_link_frame, gba_link_fb, gba_link_free, gba_link_seeking,
+                              "gba", NULL};  // ponytail: no online GBA until gba-core's clock is deterministic
+const struct core *core = &gba_core;
 
 typedef struct { void *data, *metadata, *reserved0, *reserved1; } VideoBuffer;
 typedef struct { uint8_t reserved[80]; } VideoAttribute;
@@ -78,11 +97,12 @@ int sceAudioOutClose(int32_t port);
 int sceAudioOutSetVolume(int32_t port, int32_t channels, int32_t *vol);  // bit n = channel n; 32768 = 0 dB
 
 #define ROM_PATH "/app0/game.gba"
-#define BIOS_PATH "/app0/bios.bin"  // optional: the player's own GBA BIOS (16 KB), for the boot intro
+#define GB_ROM_PATH "/app0/game.gb"  // a Game Boy / Game Boy Color title instead (gb.c)
+#define BIOS_PATH "/app0/bios.bin"  // optional: the player's own BIOS (GBA 16 KB, GB 256 B, GBC 2304 B), for the boot intro
 #define LOG_PATH "/app0/log.txt"
 #define DEFAULTS_PATH "/app0/defaults.txt"  // the options gb5.py build chose; settings.txt wins
 #define CHEATS_PATH "/app0/cheats.txt"   // gb5.py writes it
-#define CHEATS_SRC_PATH "/app0/cheats_src.txt" // the libretro .cht name gb5.py matched: the menu can refresh it
+#define CHEATS_SRC_PATH "/app0/cheats_src.txt" // the libretro .cht name gb5.py matched, then its folder (gb, gbc; none = gba): the menu can refresh it
 // Each PS5 user has their own folder: game.sav, state1-3.bin (slots), settings.txt (Veda Menu's
 // choices, menu.c), cheats_on.txt and the RetroAchievements queue. The rest of the title is shared.
 #define USER_DIR "/app0/user"
@@ -125,18 +145,22 @@ static struct settings st;                       // Veda Menu's choices
 static int lang_es;                               // console in Spanish
 static int card_x, sun_x;                         // achievement card's / sun meter's left edge
 static int sun_frames;                            // the sun meter shows while > 0
-static int fbw = 240, fbh = 160;                  // picture size: 480x160 = 2 players side by side, 480x320 = 3-4 in a 2x2 grid
+static int fbw = 240, fbh = 160;                  // picture size; linked, the grid: 2 players side by side, 3-4 in a 2x2 grid
+static int gw = 240, gh = 160;                    // the game's picture: one machine's, or the linked players' grid
 
 static uint32_t rgba(double r, double g, double b) {
   uint32_t R = r > 255 ? 255 : (uint32_t)r, G = g > 255 ? 255 : (uint32_t)g, B = b > 255 ? 255 : (uint32_t)b;
   return 0xff000000u | B << 16 | G << 8 | R;
 }
 
-// Picture size (x6 1440x960 / fill height 1620x1080 / all of 16:9) and colours, from st.
+// Picture size (GBA: x6 1440x960 / fill height 1620x1080 / all of 16:9) and colours, from st.
 static void layout(void) {
-  int pw = st.size == SIZE_PIXEL ? 1440 : st.size == SIZE_FILL ? 1620 : W, ph = st.size == SIZE_PIXEL ? 960 : H;
-  if (fbh == 320) pw = 1440, ph = 960;  // 3-4 PLAYERS: four 720x480 pictures (x3)
-  else if (fbw == 480) pw = W, ph = 640;  // 2 PLAYERS: two 960x640 pictures (x4)
+  int k = H / fbh;  // SIZE_PIXEL: the biggest whole scale, x6 for the GBA, x7 for the Game Boy
+  int pw = st.size == SIZE_PIXEL ? fbw * k : st.size == SIZE_FILL ? fbw * H / fbh : W, ph = st.size == SIZE_PIXEL ? fbh * k : H;
+  if (fbw == gw && fbh == gh && (gw > core->w || gh > core->h)) {  // the players' grid: the biggest whole scale
+    k = W / fbw < H / fbh ? W / fbw : H / fbh;  // GBA x4 for 2, x3 for 3-4; Game Boy x6 for 2
+    pw = fbw * k, ph = fbh * k;
+  }
   int ox = (W - pw) / 2, oy = (H - ph) / 2, rows = VBLOCKS_Y * 128;
   for (int x = 0; x < W; x++) srcx[x] = x >= ox && x < ox + pw ? (x - ox) * fbw / pw : -1;
   for (int y = 0; y < rows; y++) srcy[y] = y >= oy && y < oy + ph ? (y - oy) * fbh / ph : -1;
@@ -147,7 +171,7 @@ static void layout(void) {
   for (int c = 0; c < 32768; c++) {
     int r = c & 31, g = c >> 5 & 31, b = c >> 10 & 31;
     double R, G, B;
-    if (st.color) {  // the GBA LCD: dark gamma and bleeding primaries (higan's model)
+    if (st.color && !core->colors) {  // the GBA LCD: dark gamma and bleeding primaries (higan's model)
       double lr = pow(r / 31.0, 4.0), lg = pow(g / 31.0, 4.0), lb = pow(b / 31.0, 4.0), k = 255.0 * 255.0 / 280.0;
       R = pow((50 * lg + 255 * lr) / 255, 1 / 2.2) * k;
       G = pow((30 * lb + 230 * lg + 10 * lr) / 255, 1 / 2.2) * k;
@@ -158,6 +182,22 @@ static void layout(void) {
     color[c] = rgba(R, G, B);
     color_dim[c] = rgba(R * 0.7, G * 0.7, B * 0.7);
   }
+}
+
+// The picture is w x h from now on (the menu and the rewind screen are 240x160 whatever the game is).
+static void picture(int w, int h) {
+  if (w == fbw && h == fbh) return;
+  fbw = w, fbh = h;
+  layout();
+}
+
+// fb as a 240x160 screen: a smaller picture (Game Boy) centred on black, for the rewind thumbnails.
+static const uint16_t *as240(const uint16_t *fb) {
+  static uint16_t full[240 * 160];
+  if (core->w == 240) return fb;
+  int ox = (240 - core->w) / 2, oy = (160 - core->h) / 2;
+  for (int y = 0; y < core->h; y++) memcpy(full + (oy + y) * 240 + ox, fb + y * core->w, (size_t)core->w * 2);
+  return full;
 }
 
 static int video_init(void) {
@@ -394,7 +434,7 @@ static uint8_t *slurp(const char *path, size_t *len) {
 // Write next to the old save, then rename: a crash mid-write never loses the last good one.
 static void save_flush(void *m, const char *sav_path, uint32_t *last_hash) {
   size_t len;
-  const uint8_t *s = gba_save(m, &len);
+  const uint8_t *s = core->save(m, &len);
   if (!len) return;
   uint32_t h = 2166136261u;
   for (size_t i = 0; i < len; i++) h = (h ^ s[i]) * 16777619u;
@@ -445,7 +485,7 @@ static void sensors(void *m, unsigned hw) {
   float gk = st.gyro_sens / 5.0f, tk = st.tilt_sens / 5.0f;
   int gyro = (int)(sign * last_pad.angular_velocity[axis] * GYRO_UNITS * gk);
   int tx = (int)((last_pad.accel[0] - tilt_cx) * TILT_UNITS * tk), ty = (int)((last_pad.accel[1] - tilt_cy) * TILT_UNITS * tk);
-  gba_hw_input(m, gyro, tx, ty, (uint8_t)lux[st.sun]);
+  core->hw_input(m, gyro, tx, ty, (uint8_t)lux[st.sun]);
 }
 
 static void rumble(int duty) {
@@ -459,9 +499,9 @@ static void rumble(int duty) {
 // ---------------- cheats from the internet: RA Hub fetches libretro-database's file over HTTPS ----------------
 char *ra_hub_get(const char *path, size_t *len);  // ra.c
 
-static void update_cheats(const char *src, int es) {
+static void update_cheats(const char *src, const char *sys, int es) {
   char path[512], msg[48];
-  size_t o = (size_t)snprintf(path, sizeof path, "/cheats?f=");
+  size_t o = (size_t)snprintf(path, sizeof path, "/cheats?s=%s&f=", sys[0] ? sys : "gba");
   for (const unsigned char *c = (const unsigned char *)src; *c && o + 4 < sizeof path; c++)  // URL-encode the name
     o += (size_t)((*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || strchr("-_.~", *c)
                       ? snprintf(path + o, sizeof path - o, "%c", *c) : snprintf(path + o, sizeof path - o, "%%%02X", *c));
@@ -491,7 +531,7 @@ static int states_present(void) {
 static void state_save(void *m, int slot) {
   char path[64], tmp[72];
   size_t mlen = 0, rlen = ra_state_size();
-  uint8_t *mb = gba_state_save(m, &mlen), *rb = rlen ? malloc(rlen) : NULL;
+  uint8_t *mb = core->state_save(m, &mlen), *rb = rlen ? malloc(rlen) : NULL;
   if (rb && ra_state_save(rb, rlen)) { free(rb); rb = NULL; }
   if (!rb) rlen = 0;
   snprintf(path, sizeof path, "%s/state%d.bin", udir, slot);
@@ -503,7 +543,7 @@ static void state_save(void *m, int slot) {
   if (f) ok &= fclose(f) == 0;
   if (ok && rename(tmp, path) == 0) chmod(path, 0666);  // as game.sav: never half a state under the real name
   say("state %d: %s (%zu + %zu bytes)", slot, ok ? "saved" : "save FAILED", mlen, rlen);
-  gba_state_free(mb, mlen);
+  core->state_free(mb, mlen);
   free(rb);
 }
 
@@ -517,7 +557,7 @@ static int state_load(void *m, int slot) {
   if (ok) memcpy(&ml, d + 4, 4);
   ok = ok && 8 + (size_t)ml + 4 <= len;
   if (ok) memcpy(&rl, d + 8 + ml, 4);
-  ok = ok && 12 + (size_t)ml + rl <= len && gba_state_load(m, d + 8, ml) == 0;
+  ok = ok && 12 + (size_t)ml + rl <= len && core->state_load(m, d + 8, ml) == 0;
   if (ok) ra_state_load(d + 12 + ml, rl);
   say("state %d: %s", slot, ok ? "loaded" : "load FAILED (missing, damaged or from another version)");
   free(d);
@@ -553,9 +593,10 @@ static int32_t users[MAX_PLAYERS];
 static struct pad_sample last_pads[MAX_PLAYERS];
 static char savs[MAX_PLAYERS][112];
 static uint32_t hash1, hashes[MAX_PLAYERS];  // save_flush: what each game.sav holds
-static uint16_t grid[480 * 320];  // the pictures: side by side (2), or 2x2 (3-4, the 4th black with 3)
+static uint16_t grid[480 * 320];  // the pictures: side by side (2), or 2x2 (3-4, the 4th black with 3); gw x gh of it
 
-// New players' choices: this game, then the other GB5 titles installed (/data/homebrew/GBA*/game.gba), by name.
+// New players' choices: this game, then the other GB5 titles installed for the same console (/data/homebrew/GB*/
+// with core->rom_file), by name.
 #define HOMEBREW "/data/homebrew"
 #define MAX_GAMES 128
 static struct game { char id[16], name[40]; } games[MAX_GAMES];
@@ -590,8 +631,8 @@ static void find_games(int es) {
   DIR *d = opendir(HOMEBREW);
   struct dirent *e;
   while (d && (e = readdir(d)) && game_count < MAX_GAMES) {
-    if (strncmp(e->d_name, "GBA", 3) || strlen(e->d_name) >= sizeof games[0].id || !strcmp(e->d_name, own)) continue;
-    snprintf(path, sizeof path, HOMEBREW "/%s/game.gba", e->d_name);
+    if (strncmp(e->d_name, "GB", 2) || strlen(e->d_name) >= sizeof games[0].id || !strcmp(e->d_name, own)) continue;
+    snprintf(path, sizeof path, HOMEBREW "/%s/%s", e->d_name, core->rom_file);  // same console only
     if (stat(path, &sb)) continue;
     struct game *g = &games[game_count++];
     snprintf(g->id, sizeof g->id, "%s", e->d_name);
@@ -630,7 +671,7 @@ static const char *player_add(int game, const uint8_t *rom, size_t rom_len, cons
   uint8_t *other = NULL;
   snprintf(title, sizeof title, game ? HOMEBREW "/%s" : "/app0", games[game].id);
   if (game) {
-    snprintf(path, sizeof path, "%s/game.gba", title);
+    snprintf(path, sizeof path, "%s/%s", title, core->rom_file);
     if (!(other = slurp(path, &rom_n_len))) {
       scePadClose(pad_n);
       say("players: cannot read %s", path);
@@ -648,10 +689,19 @@ static const char *player_add(int game, const uint8_t *rom, size_t rom_len, cons
   // without it (whoever opens that title first gets it). Open it once alone to sort that out.
   int p = np++;
   snprintf(savs[p], sizeof savs[p], "%s/game.sav", dir);
-  ms[p] = bios ? gba_new_bios(rom_n, rom_n_len, bios, bios_len) : gba_new(rom_n, rom_n_len);
-  free(other);  // gba_new copied it
+  // another title boots with its own bios.bin (a Game Boy Color game can't use a Game Boy boot ROM), if any
+  size_t own_len = 0;
+  uint8_t *own = NULL;
+  if (game) {
+    snprintf(path, sizeof path, "%s/bios.bin", title);
+    own = slurp(path, &own_len);
+  }
+  ms[p] = game ? core->make(rom_n, rom_n_len, own && (core != &gba_core || own_len == 16384) ? own : NULL, own_len) : core->make(rom_n, rom_n_len, bios, bios_len);
+  if (core->colors) core->colors(ms[p], st.color);
+  free(other);  // make copied it
+  free(own);
   uint8_t *sav = slurp(savs[p], &len);
-  if (sav) { gba_load_save(ms[p], sav, len); free(sav); }
+  if (sav) { core->load_save(ms[p], sav, len); free(sav); }
   pads[p] = pad_n;
   users[p] = u;
   hashes[p] = 0;
@@ -660,11 +710,61 @@ static const char *player_add(int game, const uint8_t *rom, size_t rom_len, cons
   return NULL;
 }
 
+// ---------------- online: the link cable to another console, through Veda Hub (netplay.c) ----------------
+#define VEDAHUB_NET "127.0.0.1:8046"  // Veda Hub's room bus, on this console
+static uint8_t *net_state;            // this player's game as it went online, a save state (netplay.c reads it until it ends)
+static size_t net_state_len;
+
+static const char *net_text(const char *why, int es) {  // netplay.c / Veda Hub's reason, for the menu
+  static char t[48];
+  if (!strncmp(why, "rom:", 4) || !strncmp(why, "bios:", 5)) {
+    const char *who = strchr(why, ':') + 1;
+    snprintf(t, sizeof t, why[0] == 'r' ? (es ? "FALTA EL JUEGO DE\n%.20s" : "MISSING %.20s'S\nGAME") : (es ? "FALTA LA BIOS DE\n%.20s" : "MISSING %.20s'S\nBIOS"), who);
+    return t;
+  }
+  static const char *const msgs[][3] = {
+      {"hub", "VEDA HUB NO ESTA\nCORRIENDO", "VEDA HUB IS NOT\nRUNNING"},
+      {"console", "ESTA CONSOLA AUN NO\nJUEGA ONLINE", "NO ONLINE FOR THIS\nCONSOLE YET"},
+      {"full", "LA SALA ESTA LLENA", "THE ROOM IS FULL"},
+      {"game", "EL OTRO TIENE OTRA\nVERSION DE GB5", "THE OTHER HAS ANOTHER\nGB5 VERSION"},
+      {"net", "SE CORTO LA RED", "THE NETWORK FAILED"},
+      {"closed", "LA SALA YA NO EXISTE", "THE ROOM IS GONE"},
+      {"host", "EL ANFITRION SE FUE", "THE HOST LEFT"},
+      {"gone", "EL OTRO JUGADOR\nSE FUE", "THE OTHER PLAYER\nLEFT"},
+      {"busy", "VEDA HUB YA ESTA\nEN UNA SALA", "VEDA HUB IS ALREADY\nIN A ROOM"},
+  };
+  for (size_t i = 0; i < sizeof msgs / sizeof *msgs; i++)
+    if (!strcmp(why, msgs[i][0])) return msgs[i][es ? 1 : 2];
+  snprintf(t, sizeof t, es ? "ONLINE: %.30s" : "ONLINE: %.30s", why);
+  return t;
+}
+
+// Online is over: this player's game goes on alone from where it is online (its machine's state, save included,
+// written to game.sav at once), unless the consoles' games differed: then from where it went online. The other
+// players' games stay theirs, on their consoles.
+static void net_finish(void *m, int es) {
+  void *mine = np_machine(np_you());
+  if (mine && np_desync()) menu_status(es ? "LAS PARTIDAS NO\nCOINCIDIAN: NO SE\nGUARDO NADA" : "THE GAMES DIFFERED:\nNOTHING WAS SAVED");
+  else if (mine) {
+    size_t len;
+    uint8_t *st = core->state_save(mine, &len);
+    if (st && core->state_load(m, st, len) == 0) {
+      hash1 = 0;  // write it now
+      save_flush(m, sav_path, &hash1);
+      say("online: the game goes on from the online one (%zu bytes)", len);
+    }
+    core->state_free(st, len);
+  }
+  np_leave();
+  core->state_free(net_state, net_state_len);
+  net_state = NULL;
+}
+
 // Goes to `want` players (1..4): the last ones leave (saves written), new ones join with the games the menu
 // picked; stops at the first that can't (its reason returned for the menu). The cable is plugged in again.
 static const char *players_set(void *m, int32_t user, int want, const uint8_t *rom, size_t rom_len, const uint8_t *bios, size_t bios_len, int es) {
   const char *why = NULL;
-  if (link_) gba_link_free(link_);
+  if (link_) core->link_free(link_);
   link_ = NULL;
   ms[0] = m;
   users[0] = user;
@@ -672,19 +772,19 @@ static const char *players_set(void *m, int32_t user, int want, const uint8_t *r
     np--;
     audio_close(1 + np);
     save_flush(ms[np], savs[np], &hashes[np]);
-    gba_free(ms[np]);
+    core->free(ms[np]);
     ms[np] = NULL;
     scePadClose(pads[np]);
     pads[np] = -1;
   }
   while (np < want && !(why = player_add(menu_game(np), rom, rom_len, bios, bios_len, es))) {}
-  if (np > 1) link_ = gba_link_new(ms, (size_t)np);
+  if (np > 1) link_ = core->link_new(ms, (size_t)np);
   if (np > 1) audio_pad_open(0, user);  // player 1's controller, for MULTI > SOUND = PADS ONLY
   else audio_close(1);  // ponytail: a game mid-session sees the cable unplugged and back
-  fbw = np > 1 ? 480 : 240;
-  fbh = np > 2 ? 320 : 160;
+  fbw = gw = np > 1 ? 2 * core->w : core->w;
+  fbh = gh = np > 2 ? 2 * core->h : core->h;
   if (np == 3)  // the 4th quadrant stays black
-    for (int y = 160; y < 320; y++) memset(grid + y * 480 + 240, 0, 240 * 2);
+    for (int y = core->h; y < gh; y++) memset(grid + y * gw + core->w, 0, (size_t)core->w * 2);
   layout();
   menu_players(np);
   say("players: %d", np);
@@ -696,12 +796,18 @@ int main(void) {
   sceSystemServiceHideSplashScreen();
   size_t rom_len, sav_len;
   uint8_t *rom = slurp(ROM_PATH, &rom_len);
-  if (!rom) { say("no %s", ROM_PATH); return 1; }
-  size_t bios_len;
+  if (!rom && (rom = slurp(GB_ROM_PATH, &rom_len))) core = &gb_core;
+  if (!rom) { say("no %s or %s", ROM_PATH, GB_ROM_PATH); return 1; }
+  fbw = gw = core->w, fbh = gh = core->h;
+  menu_max_players(core->max_players);
+  menu_net(core->net_clock != NULL);
+  size_t bios_len = 0;
   uint8_t *bios = slurp(BIOS_PATH, &bios_len);  // rom and bios stay in memory: RESET builds the machine again
-  if (bios && bios_len != 16384) { say("bios.bin is %zu bytes, not 16384: ignored", bios_len); free(bios); bios = NULL; }
-  void *m = bios ? gba_new_bios(rom, rom_len, bios, bios_len) : gba_new(rom, rom_len);
-  say("bios: %s", bios ? "real (bios.bin)" : "built-in (HLE)");
+  int bios_fits = core == &gba_core ? bios_len == 16384 : bios_len == 256 || bios_len == 2304;  // GB: DMG or CGB boot ROM
+  if (bios && !bios_fits) { say("bios.bin is %zu bytes, not a boot ROM for this console: ignored", bios_len); free(bios); bios = NULL; }
+  void *m = core->make(rom, rom_len, bios, bios_len);
+  say("%s, bios: %s", core->ua, bios ? (bios_len == 256 ? "real (bios.bin, Game Boy)" : bios_len == 2304 ? "real (bios.bin, Game Boy Color)" : "real (bios.bin)")
+                                     : core == &gba_core ? "built-in (HLE)" : "SameBoy's (Game Boy Color)");
   int32_t user = 0xff;
   sceUserServiceInitialize(NULL);
   sceUserServiceGetInitialUser(&user);  // who opened the game: their saves, options and achievements
@@ -710,18 +816,22 @@ int main(void) {
   settings_read(DEFAULTS_PATH, &st);
   settings_read(set_path, &st);
   ra_lb_popups(st.lb_popups);
+  if (core->colors) core->colors(m, st.color);
   ra_start(m, rom, rom_len, st.hardcore, user, udir);  // async: signs in through RA Hub, notifies when connected
   uint8_t *sav = slurp(sav_path, &sav_len);
-  say("cartridge saves to: %s", gba_save_kind(m));
-  if (sav) { gba_load_save(m, sav, sav_len); free(sav); say("save loaded: %zu bytes", sav_len); }
+  say("cartridge saves to: %s", core->save_kind(m));
+  if (sav) { core->load_save(m, sav, sav_len); free(sav); say("save loaded: %zu bytes", sav_len); }
   int lang = -1, es = sceSystemServiceParamGetInt(1, &lang) == 0 && (lang == 3 || lang == 20);  // es-ES, es-419
   lang_es = es;
-  unsigned hw = gba_hw(m);  // cartridge extras: solar sensor, gyro, rumble, tilt
+  unsigned hw = core->hw(m);  // cartridge extras: solar sensor, gyro, rumble, tilt
   cheats_load(CHEATS_PATH, cheats_on_path);
   size_t src_len;
-  static char cheat_src[256];  // "Name (USA) (Code Breaker).cht"
+  static char cheat_src[256], cheat_sys[8];  // "Name (USA) (Code Breaker).cht", "gbc"
   uint8_t *src = slurp(CHEATS_SRC_PATH, &src_len);
-  for (size_t k = 0; src && k < src_len && k + 1 < sizeof cheat_src && src[k] != '\n' && src[k] != '\r'; k++) cheat_src[k] = (char)src[k];
+  size_t k = 0;
+  for (; src && k < src_len && k + 1 < sizeof cheat_src && src[k] != '\n' && src[k] != '\r'; k++) cheat_src[k] = (char)src[k];
+  while (src && k < src_len && (src[k] == '\n' || src[k] == '\r')) k++;
+  for (size_t j = 0; src && k < src_len && j + 1 < sizeof cheat_sys && src[k] >= 'a' && src[k] <= 'z'; k++) cheat_sys[j++] = (char)src[k];
   free(src);  // slurp's buffer has no terminator: copy up to the first line break
   menu_cheats_updatable(cheat_src[0] != 0);
   find_games(es);
@@ -745,8 +855,37 @@ int main(void) {
     uint32_t b = pad_read(pad, &last_pad), press = b & ~prev_b;
     prev_b = b;
     // ---- rewind: L3 stops on the timeline; right stick / d-pad scrub; GBA A goes back there, GBA B or L3 cancels
-    if (!rw_mode && fb && !menu_is_open() && !st.hardcore && np == 1 && press & PAD_L3) {  // no rewind in hardcore or with players linked
-      rewind_mark(m, fb);  // "now" is the newest point
+    // online: what arrived; when it ends, this player's save comes back and the menu says why
+    int net = np_state();
+    if (net != NP_OFF) {
+      static int was_playing;
+      net = np_poll();
+      if (net == NP_ENDED) {
+        const char *why = net_text(np_why(), es);
+        int differed = np_desync(), played = np_machine(np_you()) != NULL;  // net_finish forgets them
+        net_finish(m, es);
+        if (played && !differed && !menu_is_open()) {
+          // mid-game: like pulling the cable out, the game goes on and finds out itself; a toast says why
+          char body[64];
+          snprintf(body, sizeof body, "%s%s", why, es ? " (cable desconectado)" : " (cable unplugged)");
+          for (char *c = body; *c; c++) if (*c == '\n') *c = ' ';
+          card_notice("Online", body);
+          seek_armed = 0, seek = 1;  // and MULTI doesn't pop up while the game still looks for the cable
+        } else {
+          if (!differed) menu_status(why);
+          if (!menu_is_open()) menu_open(states_present(), hw, 0);
+        }
+        fb = core->frame(m, 0);  // the online picture is gone with its machines
+        net = NP_OFF;
+      } else if (net == NP_PLAY && !was_playing && menu_is_open()) {
+        menu_close();  // the game starts on every console
+      } else if (net != NP_PLAY && !menu_is_open() && fb) {
+        menu_open(states_present(), hw, 0);  // in the room the game waits: online starts from the state it sent
+      }
+      was_playing = net == NP_PLAY;
+    }
+    if (!rw_mode && fb && !menu_is_open() && !st.hardcore && np == 1 && net == NP_OFF && press & PAD_L3) {  // no rewind in hardcore, linked or online
+      rewind_mark(m, as240(fb));  // "now" is the newest point
       rw_mode = 1;
       rumble(0);
       rw_sel = rw_tick = 0;
@@ -769,6 +908,7 @@ int main(void) {
         rw_sel = rw_sel < 0 ? 0 : rw_sel >= n ? n - 1 : rw_sel;
         memcpy(paused, rewind_thumb(rw_sel), sizeof paused);
         rewind_draw(paused, rw_sel, es, st.swap_ab);
+        picture(240, 160);
         present(paused);
         continue;
       }
@@ -778,7 +918,7 @@ int main(void) {
     // only once the game has left multiplayer mode for 3 s (out of the Cable Club, say).
     if (fb && !menu_is_open()) {
       if (np > 1) seek_armed = 0;
-      if (np == 1 && gba_link_seeking(m)) idle = 0, seek++;
+      if (np == 1 && net == NP_OFF && core->max_players > 1 && core->link_seeking(m)) idle = 0, seek++;
       else if (++idle >= 180) seek = 0, seek_armed = 1;
       if (seek_armed && seek >= 60) { seek_armed = 0; say("link: the game looks for a cable, MULTI opens"); menu_open(states_present(), hw, 1); rumble(0); }
     }
@@ -786,18 +926,41 @@ int main(void) {
     if (menu_is_open()) {  // paused: the game doesn't run, the menu draws over its last frame
       struct settings before = st;
       int act = menu_input(b, &st);
-      if (memcmp(&before, &st, sizeof st)) layout();
+      if (memcmp(&before, &st, sizeof st)) {
+        layout();
+        if (core->colors) core->colors(m, st.color);
+      }
       if (act != MENU_NONE) settings_save(set_path, &st);
-      if (act == MENU_QUIT) { players_set(m, user, 1, rom, rom_len, bios, bios_len, es); break; }
+      if (net != NP_OFF && (act == MENU_SAVE_STATE || act == MENU_LOAD_STATE || act == MENU_RESET || act == MENU_PLAYERS)) act = MENU_NONE;  // greyed too
+      if (act == MENU_QUIT) {
+        if (net != NP_OFF) net_finish(m, es);
+        players_set(m, user, 1, rom, rom_len, bios, bios_len, es);
+        break;
+      }
+      if (act == MENU_NET_HOST || act == MENU_NET_JOIN) {  // online from this very moment of the game: its state
+        core->state_free(net_state, net_state_len);
+        net_state = core->state_save(m, &net_state_len);
+        np_setup(HOMEBREW, rom, rom_len, bios, bios_len, net_state, net_state ? net_state_len : 0, ra_user());
+        const char *title = NULL, *badge = NULL;
+        np_game(ra_game(&title, &badge) ? title : NULL, badge);  // Veda Hub shows the game in the room
+        if (act == MENU_NET_HOST ? np_host(VEDAHUB_NET) : np_join(VEDAHUB_NET, menu_net_addr())) menu_status(net_text(np_why(), es));
+        else menu_status("");
+      }
+      if (act == MENU_NET_START) np_start();
+      if (act == MENU_NET_LEAVE) {
+        net_finish(m, es);
+        fb = core->frame(m, 0);  // the online picture is gone with its machines
+        net = NP_OFF;
+      }
       if (act == MENU_RECENTER) recenter();
-      if (act == MENU_UPDATE_CHEATS) update_cheats(cheat_src, es);
+      if (act == MENU_UPDATE_CHEATS) update_cheats(cheat_src, cheat_sys, es);
       if (act == MENU_SAVE_STATE) state_save(m, menu_slot());
       if (act == MENU_LOAD_STATE && !st.hardcore && state_load(m, menu_slot())) fb = NULL;  // the framebuffer moved: next gba_frame gives it
       if (act == MENU_PLAYERS) {  // the picture changes, so back to the game unless someone couldn't join
         int was = np;
         const char *why = players_set(m, user, menu_players_wanted(), rom, rom_len, bios, bios_len, es);
         if (why && was == 1 && np > 1) {  // some joined: the menu stays over player 1's picture, now in the grid
-          for (int y = 0; y < 160; y++) memcpy(grid + y * 480, fb + y * 240, 240 * 2);
+          for (int y = 0; y < core->h; y++) memcpy(grid + y * gw, fb + y * core->w, (size_t)core->w * 2);
           fb = grid;
         }
         if (why) menu_status(why);
@@ -808,24 +971,45 @@ int main(void) {
       if (act == MENU_RESET || (act == MENU_HARDCORE && st.hardcore)) {  // hardcore on: from the start, as RA requires
         players_set(m, user, 1, rom, rom_len, bios, bios_len, es);  // the link holds the old machine
         save_flush(m, sav_path, &hash1);
-        gba_free(m);
-        m = bios ? gba_new_bios(rom, rom_len, bios, bios_len) : gba_new(rom, rom_len);
-        if ((sav = slurp(sav_path, &sav_len))) { gba_load_save(m, sav, sav_len); free(sav); }
+        core->free(m);
+        m = core->make(rom, rom_len, bios, bios_len);
+        if (core->colors) core->colors(m, st.color);
+        if ((sav = slurp(sav_path, &sav_len))) { core->load_save(m, sav, sav_len); free(sav); }
         ra_reset(m);
         fb = NULL;
         say("reset");
         continue;
       }
-      if (menu_is_open()) {  // over player 1's picture
-        for (int y = 0; y < 160; y++) memcpy(paused + y * 240, fb + y * fbw, 240 * 2);
+      if (menu_is_open()) {  // GBA linked: over player 1's picture in the grid, the others still showing; else full screen
+        int in_grid = np > 1 && core->w == 240;
+        const uint16_t *under = in_grid ? fb : as240(np > 1 ? core->link_fb(link_, 0) : fb);
+        for (int y = 0; y < 160; y++) memcpy(paused + y * 240, under + y * (in_grid ? gw : 240), 240 * 2);
+        if (!in_grid) picture(240, 160);
         menu_draw(paused, &st, es);
-        if (np > 1)  // player 1 is top left in every layout
-          for (int y = 0; y < 160; y++) memcpy(grid + y * 480, paused + y * 240, 240 * 2);
-        present(np > 1 ? grid : paused);
+        if (in_grid)  // player 1 is top left in every layout
+          for (int y = 0; y < 160; y++) memcpy(grid + y * gw, paused + y * 240, 240 * 2);
+        present(in_grid ? grid : paused);
         continue;
       }
     }
     while (atomic_load(&aouts[0].port) >= 0 && atomic_load(&aouts[0].w) - atomic_load(&aouts[0].r) > AHEAD) sceKernelUsleep(1000);
+    if (net == NP_PLAY) {  // online: every player's machine runs a frame once everyone's keys for it are in
+      static int16_t in[4096 * 2];
+      if (!np_step(gba_keys(b, &last_pad))) {
+        if (np_waiting() == 2000) card_notice("Online", es ? "Esperando al otro jugador..." : "Waiting for the other player...");
+        if (np_waiting() % 16 == 0 && fb) present(fb);  // keep the toast moving
+        sceKernelUsleep(1000);
+        continue;
+      }
+      fb = np_fb();
+      for (int p = 0; p < np_count(); p++) {  // every machine makes sound; this player's plays
+        size_t n = core->audio(np_machine(p), in, sizeof in / sizeof *in) / 2;
+        if (p == np_you()) audio_feed(&aouts[0], in, n);
+      }
+      picture(gw, gh);
+      present(fb);
+      continue;
+    }
     struct timespec t0, t1;
     if (np > 1) clock_gettime(CLOCK_MONOTONIC, &t0);
     // TURBO runs several GBA frames per shown frame; only the last one's sound is played, so the
@@ -836,17 +1020,18 @@ int main(void) {
       if (link_) {
         uint16_t keys[MAX_PLAYERS] = {gba_keys(b, &last_pad)};
         for (int p = 1; p < np; p++) keys[p] = gba_keys(pad_read(pads[p], &last_pads[p]), &last_pads[p]);
-        gba_link_frame(link_, keys);
+        core->link_frame(link_, keys);
         for (int p = 0; p < np; p++)
-          for (int y = 0; y < 160; y++) memcpy(grid + (p / 2 * 160 + y) * 480 + p % 2 * 240, gba_link_fb(link_, (size_t)p) + y * 240, 240 * 2);
+          for (int y = 0; y < core->h; y++)
+            memcpy(grid + (p / 2 * core->h + y) * gw + p % 2 * core->w, core->link_fb(link_, (size_t)p) + y * core->w, (size_t)core->w * 2);
         fb = grid;
       } else {
-        fb = gba_frame(m, gba_keys(b, &last_pad));
-        rewind_record(m, fb);
+        fb = core->frame(m, gba_keys(b, &last_pad));
+        rewind_record(m, as240(fb));
       }
       ra_frame();  // RetroAchievements: player 1
       if (t + 1 < st.turbo)  // only the last frame's sound plays
-        for (int p = 0; p < np; p++) gba_audio(p ? ms[p] : m, scratch, sizeof scratch / sizeof *scratch);
+        for (int p = 0; p < np; p++) core->audio(p ? ms[p] : m, scratch, sizeof scratch / sizeof *scratch);
       if (frame % 30 == 0) {  // ~0.5 s after the game saves; writes only when it changed
         save_flush(m, sav_path, &hash1);
         for (int p = 1; p < np; p++) save_flush(ms[p], savs[p], &hashes[p]);
@@ -868,15 +1053,16 @@ int main(void) {
       int pads = np > 1 && st.mp_audio != MP_AUDIO_TV, tv = np == 1 || st.mp_audio != MP_AUDIO_PADS;
       atomic_store(&aouts[0].mute, !tv);  // still fed: it paces the game
       for (int p = 0; p < np; p++) {
-        size_t n = gba_audio(p ? ms[p] : m, in, sizeof in / sizeof *in) / 2;
+        size_t n = core->audio(p ? ms[p] : m, in, sizeof in / sizeof *in) / 2;
         if (!p) audio_feed(&aouts[0], in, n);
         if (pads && (p || !tv)) audio_feed(&aouts[1 + p], in, n);  // unfed: it plays silence
       }
     }
     if (hw & HW_RUMBLE) {  // the share of these frames the cart's motor was on; OPTIONS > RUMBLE can mute it
-      int duty = gba_hw_rumble(m);
+      int duty = core->hw_rumble(m);
       rumble(st.rumble ? duty : 0);
     }
+    picture(gw, gh);
     present(fb);
   }
   rumble(0);
