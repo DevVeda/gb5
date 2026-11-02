@@ -25,3 +25,8 @@ SI/SD/id, SIOMLT_SEND, baud-rate timing, serial IRQ; normal/UART modes stay plai
 `Link`, which runs 2-4 machines in lockstep (512-cycle slices, cut at transfer completion) and
 first aligns their video phase. `MemMap::sio` is `#[serde(skip)]`, so the state format is
 unchanged. Unit tests in link.rs; the Pokémon end-to-end host test stays local (gitignored).
+
+`sameboy/` is [SameBoy](https://github.com/LIJI32/SameBoy) v1.0.4 (Expat, `sameboy/LICENSE`): `Core/` and
+`version.mk` unchanged, built with libretro's source list plus `cheats.c`, without the debugger or rewind (see
+`build.sh`). `BootROMs/cgb_boot.bin` is SameBoy's own free CGB boot ROM, assembled from that tag with
+RGBDS 1.0.4 (`make bootroms`); `ps5/gb.c` embeds it with `.incbin`.
