@@ -1,16 +1,12 @@
-// GB5 title frontend: gba_rt (the GBA) -> VideoOut, AudioOut, DualSense.
+// GB5 title frontend: the core (core.h: gba.c, gb.c) -> VideoOut (video.c), AudioOut (audio.c), DualSense.
 // The title folder (/app0 while it runs) holds game.gba (or game.gb, core.h); each PS5 user's battery save, states and options
 // go to /app0/user/<user id>/.
-// VideoOut copy after an earlier port of ours (itself after PSXS5's ps5_video.c, GPL-3.0-or-later);
-// pad and audio declarations as PS5_VulkanTemplate's ps5/src/platform.c (MIT) drives them.
+// Pad declarations as PS5_VulkanTemplate's ps5/src/platform.c (MIT) drives them.
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include <pthread.h>
 #include <stdarg.h>
-#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <math.h>
 #include <string.h>
 #include <time.h>
 #include <sys/stat.h>
@@ -24,58 +20,12 @@
 #include "ra.h"
 #include "rewind.h"
 #include "netplay.h"
+#include "audio.h"
+#include "video.h"
 
-// gba_rt (runtime/src/lib.rs)
-void *gba_new(const uint8_t *rom, size_t len);
-void *gba_new_bios(const uint8_t *rom, size_t len, const uint8_t *bios, size_t bios_len);
-const uint16_t *gba_frame(void *m, uint16_t keys);
-size_t gba_audio(void *m, int16_t *out, size_t max);
-const uint8_t *gba_save(const void *m, size_t *len);
-void gba_load_save(void *m, const uint8_t *data, size_t len);
-void gba_free(void *m);
-const char *gba_save_kind(const void *m);
-uint32_t gba_hw(const void *m);
-void gba_hw_input(void *m, int32_t gyro, int32_t tilt_x, int32_t tilt_y, uint8_t light);
-uint8_t gba_hw_rumble(void *m);
-uint8_t *gba_state_save(const void *m, size_t *len);
-void gba_state_free(uint8_t *p, size_t len);
-int gba_state_load(void *m, const uint8_t *data, size_t len);
-void *gba_link_new(void *const *ms, size_t n);  // link cable: the machines run in lockstep, ms[0] is the master
-void gba_link_frame(void *l, const uint16_t *keys);
-const uint16_t *gba_link_fb(const void *l, size_t i);
-void gba_link_free(void *l);  // unlinks; the machines stay
-int gba_link_seeking(const void *m);  // 1: alone in multiplayer mode, the game wants a cable
-uint32_t gba_ra_read(const void *m, uint32_t addr, uint8_t *out, uint32_t n);
-uint16_t gba_peek16(void *m, uint32_t addr);
-void gba_poke16(void *m, uint32_t addr, uint16_t v);
-void gba_poke8(void *m, uint32_t addr, uint8_t v);
+const struct core *core = &gba_core;  // or &gb_core: main() picks it by the ROM in the title
+static struct settings st;  // Veda Menu's choices
 
-#ifndef CORE_VERSION
-#define CORE_VERSION "0.0.0"  // build.sh passes vendor/gba-core/Cargo.toml's version
-#endif
-static void *gba_make(const uint8_t *rom, size_t len, const uint8_t *bios, size_t bios_len) {
-  return bios ? gba_new_bios(rom, len, bios, bios_len) : gba_new(rom, len);
-}
-const struct core gba_core = {"gba-core/" CORE_VERSION, 240, 160, gba_make, gba_free, gba_frame, gba_audio, gba_save, gba_load_save,
-                              gba_save_kind, gba_hw, gba_hw_input, gba_hw_rumble, gba_state_save, gba_state_free, gba_state_load,
-                              gba_ra_read, gba_peek16, gba_poke16, gba_poke8, NULL, NULL,
-                              "game.gba", 4, gba_link_new, gba_link_frame, gba_link_fb, gba_link_free, gba_link_seeking,
-                              "gba", NULL};  // ponytail: no online GBA until gba-core's clock is deterministic
-const struct core *core = &gba_core;
-
-typedef struct { void *data, *metadata, *reserved0, *reserved1; } VideoBuffer;
-typedef struct { uint8_t reserved[80]; } VideoAttribute;
-int sceVideoOutOpen(int user_id, int bus_type, int index, const void *param);
-int sceVideoOutSetFlipRate(int handle, int rate);
-void sceVideoOutSetBufferAttribute2(VideoAttribute *attr, uint64_t pixel_format, uint32_t tiling_mode, uint32_t width,
-                                    uint32_t height, uint64_t option, uint32_t dcc_control, uint64_t dcc_clear_color);
-int sceVideoOutRegisterBuffers2(int handle, int set_index, int buffer_index_start, VideoBuffer *buffers, int buffer_count,
-                                VideoAttribute *attr, int category, void *option);
-int sceVideoOutSubmitFlip(int handle, int buffer_index, uint32_t flip_mode, int64_t flip_arg);
-int sceVideoOutIsFlipPending(int handle);
-int sceVideoOutWaitVblank(int handle);
-int sceKernelAllocateMainDirectMemory(size_t len, size_t align, int type, int64_t *phys);
-int sceKernelMapDirectMemory(void **addr, size_t len, int prot, int flags, int64_t phys, size_t align);
 int sceKernelUsleep(uint32_t microseconds);
 int sceSystemServiceHideSplashScreen(void);
 int sceSystemServiceLoadExec(const char *path, const char *const *argv);
@@ -90,11 +40,6 @@ int scePadRead(int32_t handle, void *samples, int32_t capacity);
 int scePadSetMotionSensorState(int32_t handle, int enable);
 int scePadSetVibrationMode(int32_t handle, int32_t mode);
 int scePadSetVibration(int32_t handle, const uint8_t motors[2]);
-int sceAudioOutInit(void);
-int sceAudioOutOpen(int32_t user, int32_t type, int32_t index, uint32_t grain, uint32_t rate, uint32_t format);
-int sceAudioOutOutput(int32_t port, const void *samples);
-int sceAudioOutClose(int32_t port);
-int sceAudioOutSetVolume(int32_t port, int32_t channels, int32_t *vol);  // bit n = channel n; 32768 = 0 dB
 
 #define ROM_PATH "/app0/game.gba"
 #define GB_ROM_PATH "/app0/game.gb"  // a Game Boy / Game Boy Color title instead (gb.c)
@@ -124,243 +69,6 @@ void catchReturnFromMain(int status) {
   say("exit %d", status);
   sceSystemServiceLoadExec("exit", NULL);
   for (;;) sceKernelUsleep(100000);
-}
-
-// ---------------- video: the 240x160 picture scaled into 1920x1080 as the menu's DISPLAY says ----------------
-#define W 1920
-#define H 1080
-#define VBUFS 3
-#define VFRAME 0x1000000u
-#define VBLOCKS_X (W / 128)
-#define VBLOCKS_Y ((H + 127) / 128)
-
-static int vout = -1, vlast;
-static int64_t vflips = 1;
-static uint32_t *vframes[VBUFS];
-static uint16_t untile[128 * 128];  // memory offset in a 64 KiB tile -> (y << 7 | x)
-static int16_t srcx[W], srcy[VBLOCKS_Y * 128];  // screen -> GBA pixel, -1 = border
-static uint8_t edgex[W], edgey[VBLOCKS_Y * 128];  // last screen column / row of a GBA pixel: the LCD grid
-static uint32_t color[32768], color_dim[32768];   // BGR555 -> VideoOut bytes R,G,B,A (dim: on the grid)
-static struct settings st;                       // Veda Menu's choices
-static int lang_es;                               // console in Spanish
-static int card_x, sun_x;                         // achievement card's / sun meter's left edge
-static int sun_frames;                            // the sun meter shows while > 0
-static int fbw = 240, fbh = 160;                  // picture size; linked, the grid: 2 players side by side, 3-4 in a 2x2 grid
-static int gw = 240, gh = 160;                    // the game's picture: one machine's, or the linked players' grid
-
-static uint32_t rgba(double r, double g, double b) {
-  uint32_t R = r > 255 ? 255 : (uint32_t)r, G = g > 255 ? 255 : (uint32_t)g, B = b > 255 ? 255 : (uint32_t)b;
-  return 0xff000000u | B << 16 | G << 8 | R;
-}
-
-// Picture size (GBA: x6 1440x960 / fill height 1620x1080 / all of 16:9) and colours, from st.
-static void layout(void) {
-  int k = H / fbh;  // SIZE_PIXEL: the biggest whole scale, x6 for the GBA, x7 for the Game Boy
-  int pw = st.size == SIZE_PIXEL ? fbw * k : st.size == SIZE_FILL ? fbw * H / fbh : W, ph = st.size == SIZE_PIXEL ? fbh * k : H;
-  if (fbw == gw && fbh == gh && (gw > core->w || gh > core->h)) {  // the players' grid: the biggest whole scale
-    k = W / fbw < H / fbh ? W / fbw : H / fbh;  // GBA x4 for 2, x3 for 3-4; Game Boy x6 for 2
-    pw = fbw * k, ph = fbh * k;
-  }
-  int ox = (W - pw) / 2, oy = (H - ph) / 2, rows = VBLOCKS_Y * 128;
-  for (int x = 0; x < W; x++) srcx[x] = x >= ox && x < ox + pw ? (x - ox) * fbw / pw : -1;
-  for (int y = 0; y < rows; y++) srcy[y] = y >= oy && y < oy + ph ? (y - oy) * fbh / ph : -1;
-  for (int x = 0; x < W; x++) edgex[x] = srcx[x] >= 0 && (x + 1 == W || srcx[x + 1] != srcx[x]);
-  for (int y = 0; y < rows; y++) edgey[y] = srcy[y] >= 0 && (y + 1 == rows || srcy[y + 1] != srcy[y]);
-  card_x = W - CARD_W - 48;  // the toast: top right over the picture, where the PS5 puts its own
-  sun_x = ox >= SUN_W + 20 ? (ox - SUN_W) / 2 : 24;  // the meter: the left border, else over the picture
-  for (int c = 0; c < 32768; c++) {
-    int r = c & 31, g = c >> 5 & 31, b = c >> 10 & 31;
-    double R, G, B;
-    if (st.color && !core->colors) {  // the GBA LCD: dark gamma and bleeding primaries (higan's model)
-      double lr = pow(r / 31.0, 4.0), lg = pow(g / 31.0, 4.0), lb = pow(b / 31.0, 4.0), k = 255.0 * 255.0 / 280.0;
-      R = pow((50 * lg + 255 * lr) / 255, 1 / 2.2) * k;
-      G = pow((30 * lb + 230 * lg + 10 * lr) / 255, 1 / 2.2) * k;
-      B = pow((220 * lb + 10 * lg + 50 * lr) / 255, 1 / 2.2) * k;
-    } else {
-      R = r << 3 | r >> 2, G = g << 3 | g >> 2, B = b << 3 | b >> 2;
-    }
-    color[c] = rgba(R, G, B);
-    color_dim[c] = rgba(R * 0.7, G * 0.7, B * 0.7);
-  }
-}
-
-// The picture is w x h from now on (the menu and the rewind screen are 240x160 whatever the game is).
-static void picture(int w, int h) {
-  if (w == fbw && h == fbh) return;
-  fbw = w, fbh = h;
-  layout();
-}
-
-// fb as a 240x160 screen: a smaller picture (Game Boy) centred on black, for the rewind thumbnails.
-static const uint16_t *as240(const uint16_t *fb) {
-  static uint16_t full[240 * 160];
-  if (core->w == 240) return fb;
-  int ox = (240 - core->w) / 2, oy = (160 - core->h) / 2;
-  for (int y = 0; y < core->h; y++) memcpy(full + (oy + y) * 240 + ox, fb + y * core->w, (size_t)core->w * 2);
-  return full;
-}
-
-static int video_init(void) {
-  int64_t phys = 0;
-  void *mem = NULL;
-  VideoBuffer bufs[VBUFS];
-  VideoAttribute attr;
-  int rc;
-  for (uint32_t y = 0; y < 128; y++) {
-    uint32_t row = ((y << 4) & 0x70u) ^ ((y << 5) & 0xf00u) ^ ((y << 9) & 0x1000u) ^ ((y << 8) & 0x4000u);
-    for (uint32_t x = 0; x < 128; x++) {
-      uint32_t col = ((x << 2) & 0xcu) ^ ((x << 5) & 0x380u) ^ ((x << 4) & 0x400u) ^ ((x << 6) & 0x800u) ^ ((x << 9) & 0xa000u);
-      untile[(row ^ col) >> 2] = (uint16_t)(y << 7 | x);
-    }
-  }
-  layout();
-  for (int i = 0; (vout = sceVideoOutOpen(0xff, 0, 0, NULL)) < 0 && i < 80; i++) sceKernelUsleep(100000);
-  if (vout < 0) return say("sceVideoOutOpen 0x%x", vout), -1;
-  if ((rc = sceKernelAllocateMainDirectMemory(VFRAME * VBUFS, 0x200000, 3, &phys))) return say("AllocateMainDirectMemory 0x%x", rc), -1;
-  if ((rc = sceKernelMapDirectMemory(&mem, VFRAME * VBUFS, 0x33, 0, phys, 0x200000))) return say("MapDirectMemory 0x%x", rc), -1;
-  memset(mem, 0, VFRAME * VBUFS);
-  for (int i = 0; i < VBUFS; i++) {
-    vframes[i] = (uint32_t *)((uint8_t *)mem + (size_t)i * VFRAME);
-    bufs[i] = (VideoBuffer){vframes[i], NULL, NULL, NULL};
-  }
-  memset(&attr, 0, sizeof attr);
-  sceVideoOutSetFlipRate(vout, 0);
-  sceVideoOutSetBufferAttribute2(&attr, 0x8000000022000000ull, 0, W, H, 0, 0, 0);  // RGBA8, tiled
-  if ((rc = sceVideoOutRegisterBuffers2(vout, 0, 0, bufs, VBUFS, &attr, 0, NULL))) return say("RegisterBuffers2 0x%x", rc), -1;
-  sceVideoOutSubmitFlip(vout, 0, 1, vflips++);
-  return 0;
-}
-
-// ponytail: one thread writes 1080p in ~2 ms; split it across threads if a profile says so
-#define CARD_Y 48  // the achievement toast's top; card_x comes from layout()
-
-// c over px, alpha in c's top byte (the toast and the indicators are translucent)
-static inline uint32_t blend(uint32_t px, uint32_t c) {
-  uint32_t a = c >> 24;
-  if (a == 255) return c;
-  if (!a) return px;
-  return 0xff000000u | ((((c >> 16 & 255) * a + (px >> 16 & 255) * (255 - a)) / 255) << 16) |
-         ((((c >> 8 & 255) * a + (px >> 8 & 255) * (255 - a)) / 255) << 8) | (((c & 255) * a + (px & 255) * (255 - a)) / 255);
-}
-
-static void present(const uint16_t *fb) {
-  const int target = (vlast + 1) % VBUFS;
-  const uint32_t *card = card_frame(), *sun = sun_frames > 0 ? card_sun(st.sun, lang_es) : NULL;
-  int hud_h = 0;
-  const uint32_t *hud = ra_hud(&hud_h);  // challenges, leaderboard trackers, progress: bottom right
-  const int hud_y = H - CARD_Y - hud_h;
-  if (sun_frames > 0) sun_frames--;
-  for (int b = 0; b < VBLOCKS_X * VBLOCKS_Y; b++) {
-    int by = b / VBLOCKS_X * 128, bx = b % VBLOCKS_X * 128;
-    uint32_t *out = vframes[target] + (size_t)b * 128 * 128;
-    for (int i = 0; i < 128 * 128; i++) {  // write-combined memory: in order, never scattered
-      int v = untile[i], y = by + (v >> 7), x = bx + (v & 127), sy = srcy[y], sx = srcx[x];
-      uint32_t px = sy >= 0 && sx >= 0 ? (st.lcd && (edgex[x] | edgey[y]) ? color_dim : color)[fb[sy * fbw + sx] & 0x7fff] : 0xff000000u;
-      if (sun && x >= sun_x && x < sun_x + SUN_W && y >= CARD_Y && y < CARD_Y + SUN_H) px = sun[(y - CARD_Y) * SUN_W + x - sun_x];
-      if (card && x >= card_x && x < card_x + CARD_W && y >= CARD_Y && y < CARD_Y + CARD_H) px = blend(px, card[(y - CARD_Y) * CARD_W + x - card_x]);
-      if (hud && x >= card_x && x < card_x + CARD_W && y >= hud_y && y < hud_y + hud_h) px = blend(px, hud[(y - hud_y) * CARD_W + x - card_x]);
-      out[i] = px;
-    }
-  }
-  __asm__ volatile("sfence" ::: "memory");
-  for (int spins = 0; sceVideoOutIsFlipPending(vout) > 0 && spins < 4; spins++) sceVideoOutWaitVblank(vout);
-  sceVideoOutSubmitFlip(vout, target, 1, vflips++);
-  vlast = target;
-}
-
-// ---------------- audio: 65536 Hz from the GBA -> 48 kHz grains; the main port's ring paces the emulation ----------------
-#define GRAIN 256
-#define RING 8192  // stereo frames, power of two
-#define AHEAD 2400 // ~50 ms queued before the game waits: audio is the clock, so it never drifts
-#define MAX_PLAYERS 4
-// Outputs: [0] the main port (the TV, or the console's headphones), [1 + p] player p's controller (PADSPK:
-// its speaker, or headphones in its jack), open while players are linked. Each has its own ring and thread.
-// MULTI > SOUND (st.mp_audio) picks which play what.
-static struct aout {
-  int16_t ring[RING * 2];
-  atomic_uint r, w;
-  atomic_int port;  // -1: none
-  int mono;  // the port takes mono samples (PADSPK)
-  atomic_int mute;  // plays silence but still paces (the main port when only controllers sound)
-  int16_t last[2];
-  double pos;  // in input frames, relative to `last` at index -1
-  int thread;  // its thread runs
-} aouts[1 + MAX_PLAYERS];
-
-static void *audio_main(void *arg) {
-  struct aout *a = arg;
-  int16_t grain[GRAIN * 2] __attribute__((aligned(64)));
-  for (;;) {
-    int port = atomic_load(&a->port);
-    if (port < 0) { sceKernelUsleep(5000); continue; }
-    unsigned r = atomic_load(&a->r), avail = atomic_load(&a->w) - r;
-    int mute = atomic_load(&a->mute);
-    for (unsigned i = 0; i < GRAIN; i++) {
-      int have = i < avail && !mute;  // underrun or muted: silence
-      int16_t L = have ? a->ring[(r + i) % RING * 2] : 0, R = have ? a->ring[(r + i) % RING * 2 + 1] : 0;
-      if (a->mono) grain[i] = (int16_t)((L + R) / 2);
-      else grain[i * 2] = L, grain[i * 2 + 1] = R;
-    }
-    atomic_store(&a->r, r + (avail < GRAIN ? avail : GRAIN));
-    if (sceAudioOutOutput(port, grain) < 0) sceKernelUsleep(5000);  // blocks one grain
-  }
-  return NULL;
-}
-
-// Hands `port` to output o (its thread starts the first time); what was queued is dropped.
-static void audio_port(int o, int port, int mono) {
-  struct aout *a = &aouts[o];
-  pthread_t t;
-  a->mono = mono;
-  atomic_store(&a->r, atomic_load(&a->w));
-  a->pos = 0;
-  a->last[0] = a->last[1] = 0;
-  atomic_store(&a->port, port);
-  if (!a->thread) a->thread = pthread_create(&t, NULL, audio_main, a) == 0;
-}
-
-static void audio_close(int o) {
-  int port = atomic_exchange(&aouts[o].port, -1);
-  if (port >= 0) sceAudioOutClose(port);
-}
-
-// Player p's controller (output 1 + p): the PADSPK port of their PS5 user, mono. It opens at volume 0, so
-// ours is set to 0 dB; the controller's own volume (PS5 settings) still applies.
-static void audio_pad_open(int p, int32_t user) {
-  if (atomic_load(&aouts[1 + p].port) >= 0) return;
-  int port = sceAudioOutOpen(user, 4, 0, GRAIN, 48000, 0), rc = 0;
-  int32_t vol[8] = {32768, 32768, 32768, 32768, 32768, 32768, 32768, 32768};
-  if (port >= 0 && (rc = sceAudioOutSetVolume(port, 1, vol)) < 0) say("player %d: controller sound volume 0x%x", p + 1, rc);
-  say("player %d: controller sound %s (0x%x)", p + 1, port >= 0 ? "on" : "unavailable", port);
-  if (port >= 0) audio_port(1 + p, port, 1);
-}
-
-static void audio_init(void) {
-  for (int o = 0; o <= MAX_PLAYERS; o++) atomic_store(&aouts[o].port, -1);
-  int rc = sceAudioOutInit(), port;
-  if (rc < 0 && rc != (int)0x8026000e) { say("sceAudioOutInit 0x%x", rc); return; }
-  if ((port = sceAudioOutOpen(0xff, 0, 0, GRAIN, 48000, 1)) < 0) { say("sceAudioOutOpen 0x%x", port); return; }
-  audio_port(0, port, 0);
-}
-
-// Linear resample of n frames into output a; the fractional position carries over.
-static void audio_feed(struct aout *a, const int16_t *in, size_t n) {
-  if (atomic_load(&a->port) < 0 || !n) return;
-  const double step = 65536.0 / 48000.0;
-  unsigned w = atomic_load(&a->w);
-  for (; a->pos < n - 1; a->pos += step) {
-    int i = (int)a->pos;  // i may be -1: interpolate from the previous frame's last sample
-    double f = a->pos - i;
-    for (int c = 0; c < 2; c++) {
-      double x = i < 0 ? a->last[c] : in[i * 2 + c], y = in[(i + 1) * 2 + c];
-      a->ring[w % RING * 2 + c] = (int16_t)(x + (y - x) * f);
-    }
-    if (w - atomic_load(&a->r) < RING - 1) w++;  // full: drop
-  }
-  atomic_store(&a->w, w);
-  a->last[0] = in[(n - 1) * 2];
-  a->last[1] = in[(n - 1) * 2 + 1];
-  a->pos -= n;
 }
 
 // ---------------- pad ----------------
@@ -474,7 +182,7 @@ static void sensors(void *m, unsigned hw) {
   if (hw & HW_LIGHT && last_pad.touches && !(last_pad.buttons & PAD_INTERCEPTED)) {
     int level = last_pad.touch[0].x * 11 / 1920;  // finger across the touchpad: dark .. full sun
     level = level < 0 ? 0 : level > 10 ? 10 : level;
-    if (level != last_touch || st.sun != level) sun_frames = 120;  // show the meter for 2 s
+    if (level != last_touch || st.sun != level) video_sun();  // show the meter for 2 s
     if (st.sun != level) { st.sun = level; settings_save(set_path, &st); }
     last_touch = level;
   } else if (!last_pad.touches) {
@@ -781,11 +489,9 @@ static const char *players_set(void *m, int32_t user, int want, const uint8_t *r
   if (np > 1) link_ = core->link_new(ms, (size_t)np);
   if (np > 1) audio_pad_open(0, user);  // player 1's controller, for MULTI > SOUND = PADS ONLY
   else audio_close(1);  // ponytail: a game mid-session sees the cable unplugged and back
-  fbw = gw = np > 1 ? 2 * core->w : core->w;
-  fbh = gh = np > 2 ? 2 * core->h : core->h;
+  video_grid(np > 1 ? 2 * core->w : core->w, np > 2 ? 2 * core->h : core->h);
   if (np == 3)  // the 4th quadrant stays black
     for (int y = core->h; y < gh; y++) memset(grid + y * gw + core->w, 0, (size_t)core->w * 2);
-  layout();
   menu_players(np);
   say("players: %d", np);
   return why;
@@ -798,7 +504,6 @@ int main(void) {
   uint8_t *rom = slurp(ROM_PATH, &rom_len);
   if (!rom && (rom = slurp(GB_ROM_PATH, &rom_len))) core = &gb_core;
   if (!rom) { say("no %s or %s", ROM_PATH, GB_ROM_PATH); return 1; }
-  fbw = gw = core->w, fbh = gh = core->h;
   menu_max_players(core->max_players);
   menu_net(core->net_clock != NULL);
   size_t bios_len = 0;
@@ -822,7 +527,8 @@ int main(void) {
   say("cartridge saves to: %s", core->save_kind(m));
   if (sav) { core->load_save(m, sav, sav_len); free(sav); say("save loaded: %zu bytes", sav_len); }
   int lang = -1, es = sceSystemServiceParamGetInt(1, &lang) == 0 && (lang == 3 || lang == 20);  // es-ES, es-419
-  lang_es = es;
+  video_setup(&st, es);
+  video_grid(core->w, core->h);
   unsigned hw = core->hw(m);  // cartridge extras: solar sensor, gyro, rumble, tilt
   cheats_load(CHEATS_PATH, cheats_on_path);
   size_t src_len;
@@ -885,7 +591,7 @@ int main(void) {
       was_playing = net == NP_PLAY;
     }
     if (!rw_mode && fb && !menu_is_open() && !st.hardcore && np == 1 && net == NP_OFF && press & PAD_L3) {  // no rewind in hardcore, linked or online
-      rewind_mark(m, as240(fb));  // "now" is the newest point
+      rewind_mark(m, video_as240(fb));  // "now" is the newest point
       rw_mode = 1;
       rumble(0);
       rw_sel = rw_tick = 0;
@@ -908,8 +614,8 @@ int main(void) {
         rw_sel = rw_sel < 0 ? 0 : rw_sel >= n ? n - 1 : rw_sel;
         memcpy(paused, rewind_thumb(rw_sel), sizeof paused);
         rewind_draw(paused, rw_sel, es, st.swap_ab);
-        picture(240, 160);
-        present(paused);
+        video_size(240, 160);
+        video_present(paused);
         continue;
       }
       if (!fb) continue;  // restored: run a frame first
@@ -927,7 +633,7 @@ int main(void) {
       struct settings before = st;
       int act = menu_input(b, &st);
       if (memcmp(&before, &st, sizeof st)) {
-        layout();
+        video_layout();
         if (core->colors) core->colors(m, st.color);
       }
       if (act != MENU_NONE) settings_save(set_path, &st);
@@ -982,32 +688,32 @@ int main(void) {
       }
       if (menu_is_open()) {  // GBA linked: over player 1's picture in the grid, the others still showing; else full screen
         int in_grid = np > 1 && core->w == 240;
-        const uint16_t *under = in_grid ? fb : as240(np > 1 ? core->link_fb(link_, 0) : fb);
+        const uint16_t *under = in_grid ? fb : video_as240(np > 1 ? core->link_fb(link_, 0) : fb);
         for (int y = 0; y < 160; y++) memcpy(paused + y * 240, under + y * (in_grid ? gw : 240), 240 * 2);
-        if (!in_grid) picture(240, 160);
+        if (!in_grid) video_size(240, 160);
         menu_draw(paused, &st, es);
         if (in_grid)  // player 1 is top left in every layout
           for (int y = 0; y < 160; y++) memcpy(grid + y * gw, paused + y * 240, 240 * 2);
-        present(in_grid ? grid : paused);
+        video_present(in_grid ? grid : paused);
         continue;
       }
     }
-    while (atomic_load(&aouts[0].port) >= 0 && atomic_load(&aouts[0].w) - atomic_load(&aouts[0].r) > AHEAD) sceKernelUsleep(1000);
+    audio_wait();
     if (net == NP_PLAY) {  // online: every player's machine runs a frame once everyone's keys for it are in
       static int16_t in[4096 * 2];
       if (!np_step(gba_keys(b, &last_pad))) {
         if (np_waiting() == 2000) card_notice("Online", es ? "Esperando al otro jugador..." : "Waiting for the other player...");
-        if (np_waiting() % 16 == 0 && fb) present(fb);  // keep the toast moving
+        if (np_waiting() % 16 == 0 && fb) video_present(fb);  // keep the toast moving
         sceKernelUsleep(1000);
         continue;
       }
       fb = np_fb();
       for (int p = 0; p < np_count(); p++) {  // every machine makes sound; this player's plays
         size_t n = core->audio(np_machine(p), in, sizeof in / sizeof *in) / 2;
-        if (p == np_you()) audio_feed(&aouts[0], in, n);
+        if (p == np_you()) audio_play(0, in, n);
       }
-      picture(gw, gh);
-      present(fb);
+      video_size(gw, gh);
+      video_present(fb);
       continue;
     }
     struct timespec t0, t1;
@@ -1027,7 +733,7 @@ int main(void) {
         fb = grid;
       } else {
         fb = core->frame(m, gba_keys(b, &last_pad));
-        rewind_record(m, as240(fb));
+        rewind_record(m, video_as240(fb));
       }
       ra_frame();  // RetroAchievements: player 1
       if (t + 1 < st.turbo)  // only the last frame's sound plays
@@ -1051,19 +757,19 @@ int main(void) {
     {  // the sound: TV + CONTROLLERS (player 1 on the main port, the others on theirs), TV ONLY, CONTROLLERS ONLY
       static int16_t in[4096 * 2];
       int pads = np > 1 && st.mp_audio != MP_AUDIO_TV, tv = np == 1 || st.mp_audio != MP_AUDIO_PADS;
-      atomic_store(&aouts[0].mute, !tv);  // still fed: it paces the game
+      audio_mute(0, !tv);  // still fed: it paces the game
       for (int p = 0; p < np; p++) {
         size_t n = core->audio(p ? ms[p] : m, in, sizeof in / sizeof *in) / 2;
-        if (!p) audio_feed(&aouts[0], in, n);
-        if (pads && (p || !tv)) audio_feed(&aouts[1 + p], in, n);  // unfed: it plays silence
+        if (!p) audio_play(0, in, n);
+        if (pads && (p || !tv)) audio_play(1 + p, in, n);  // unfed: it plays silence
       }
     }
     if (hw & HW_RUMBLE) {  // the share of these frames the cart's motor was on; OPTIONS > RUMBLE can mute it
       int duty = core->hw_rumble(m);
       rumble(st.rumble ? duty : 0);
     }
-    picture(gw, gh);
-    present(fb);
+    video_size(gw, gh);
+    video_present(fb);
   }
   rumble(0);
   save_flush(m, sav_path, &hash1);  // QUIT from the menu: the CRT then closes the title (catchReturnFromMain)

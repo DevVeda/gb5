@@ -51,7 +51,8 @@ runtime/               the PS5 title (one eboot.bin for every game)
   src/lib.rs           gba_rt: C API over gba-core (no_std + alloc, panic=abort)
   ps5/core.h           struct core: the machine main/ra/cheats/rewind call (gba_core in main.c, gb_core in gb.c)
   ps5/net.c, netplay.c online link cable: Veda Hub's room bus (127.0.0.1:8046), input lockstep (see Online below)
-  mac/                 GB5 for the Mac, test build only (SDL2): gb.c + netplay in a window; mac/build.sh -> runtime/target/mac/gb5-mac
+  ps5/gba.c, video.c, audio.c  the GBA core table (gba_rt), VideoOut (scaling, overlays), AudioOut (ports, resampling)
+  mac/                 GB5 for the Mac, test build only (SDL2): gba.c + gb.c + netplay in a window; mac/build.sh -> runtime/target/mac/gb5-mac
   ps5/gb.c             Game Boy / GBC on SameBoy (CGB-E model for every game, SameBoy's free boot ROM via .incbin)
   ps5/main.c           video (tiled RGBA 1920×1080), audio, DualSense, save states, main loop
   ps5/menu.c|h         Veda Menu (L2+R2, tabs GAME/MULTI/CHEEVOS/CHEATS/OPTIONS), settings.txt, rewind screen
@@ -60,7 +61,8 @@ runtime/               the PS5 title (one eboot.bin for every game)
   ps5/cheats.c|h       CodeBreaker engine, in-console cheat update
   ps5/rewind.c|h       rewind ring (120 snapshots, 1 per second)
   vendor/gba-core/src/link.rs  link cable (SIO multiplayer) + lockstep of 2-4 machines (gba_link_* in src/lib.rs)
-  vendor/              gba-core + armv4t (patched, see vendor/README.md), SameBoy v1.0.4 (Core/ + BootROMs/cgb_boot.bin,
+  vendor/              gba-core + armv4t (patched, see vendor/README.md; upstream = fork DevVeda/gba-recomp,
+                       local clone in CLAUDE.local.md), SameBoy v1.0.4 (Core/ + BootROMs/cgb_boot.bin,
                        assembled with rgbds: `brew install rgbds`, `make bootroms`), rcheevos v12.5.0, stb
   overrides.tsv        save type / hardware per game (from mGBA, MPL-2.0)
   build.sh             cargo (host) + Docker image `ps5title` (link + fake-sign)
@@ -139,11 +141,17 @@ Not in git: `out/` (built titles), `ROMS/`, `bios/`, `cheatdb/` (cache), `settin
 - Veda Hub's `game` is `gb5-net-2` (GB5's netplay version), not the ROM: Red↔Blue meet, and each console finds every
   player's game / bios.bin by MD5 among its titles (`/data/homebrew`, Mac: the title folder's parent) or aborts
   ("rom:<name>"). Saves travel; ROMs and boot ROMs never do.
-- Determinism: `core->net_clock` (GB only; GBA NULL = no online). SameBoy is built with `-Dtime=gb5_time`: online its
-  RTC is the host's start time + cycles run; `GB_random_seed` from the host. Online blocks states, rewind, turbo,
+- Determinism: `core->net_clock(on, seed, epoch_utc, utc_offset)`. SameBoy is built with `-Dtime=gb5_time`: online its
+  RTC is the host's start time + cycles run; `GB_random_seed` from the host. gba-core: `hostclock::now_local()` reads a
+  shared net time when set (`gba_net_clock` in lib.rs: the host's local civil seconds + linked frames x 280896 /
+  16777216); nothing random. The host's UTC offset travels in 'C' (GBA carts show local time). Online blocks states, rewind, turbo,
   cheats, reset, hardcore (menu greys them; RA reads the paused solo machine, so nothing unlocks online).
 - Menu: MULTI > ONLINE: HOST A ROOM / JOIN (the search keyboard types the IP into `filt[TAB_MULTI]`), then the room
   (players, START for the host, LEAVE ONLINE). At the end `net_finish()` puts this player's save back into game.sav.
+- GBA online verified headless: Ruby↔Emerald 2 players and Mario Kart SC 3 players, identical RAM, no desync.
+  The Mac build links gba_rt too (cargo for the host; lib.rs' allocator asks 16-byte alignment: macOS'
+  aligned_alloc refuses less than a pointer's). Use private vedanet ports for tests: the shared 8046 one stops
+  accepting after a local client leaves (reported to Veda Hub).
 - Tests: headless harness (two processes + two vedanets: `vedanet` and `vedanet -l 28046 -p 28047`), Red↔Blue and
   Gold↔Silver 1-2 min of random keys: identical RAM, no desync; missing ROM aborts both sides. Mac window:
   `runtime/target/mac/gb5-mac out/<ID> --host` / `--join 127.0.0.1:8047 --hub 127.0.0.1:28046`. Not yet on console.

@@ -1,15 +1,15 @@
-`gba-core` and `armv4t` from https://github.com/JRickey/gba-recomp at
-de4edf59b872d887046d6a3b005e2df551b6d44c (MIT OR Apache-2.0, LICENSE-MIT).
+`gba-core` and `armv4t` from https://github.com/DevVeda/gba-recomp (GB5's fork, now the upstream;
+the original https://github.com/JRickey/gba-recomp is inactive) at
+0ed2666f7dcfcc72d1526cac928d35b0a73dbec4 (MIT OR Apache-2.0, LICENSE-MIT).
 
 Patched for a PS5 title, which forbids TLS: `#![no_std]` + `alloc`, every `std::`
 path routed to `src/nostd.rs` (trace env vars read as unset, debug prints compile
-away). Fix: MSR writing CPSR's T bit now switches ARM/Thumb as hardware does
-(`exec_msr` in gba-core/src/exec.rs; Pokémon Pinball R&S's unpacker needs it,
-upstream masked T and the game stayed on a black screen; worth sending upstream).
-Fix: the cartridge RTC (`bit_pos` in gba-core/src/rtc.rs) moves data bytes LSB
-first whatever order the command came in, as the S-3511 and mGBA do; upstream
-followed the command's order, so Pokémon Ruby/Sapphire/Emerald read bit-reversed
-dates and reported "the internal battery has run dry". Also worth sending upstream.
+away). Two fixes made here are now in the fork's main: MSR writing CPSR's T bit
+switches ARM/Thumb as hardware does (`exec_msr`; Pokémon Pinball R&S), and the
+cartridge RTC moves data bytes LSB first whatever the command order (`bit_pos`;
+Pokémon Ruby/Sapphire/Emerald's "internal battery has run dry").
+The fork also has JRickey/gba-recomp#4 (by Dean K Pearce): an ARM STM without writeback stores the
+unchanged base when rn is in the list but not the lowest register.
 Saves: `runtime/overrides.tsv` (derived from mGBA's override table, MPL-2.0) is
 consulted before the ROM's library strings for the save type and the RTC
 (`backup::override_for`); SRAM is 32 KB mirrored across its 64 KB window as on the

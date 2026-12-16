@@ -1,8 +1,8 @@
-// GB5 for the Mac: a test build, not shipped. The PS5 title's Game Boy core (ps5/gb.c, SameBoy) and its online
-// link cable (ps5/netplay.c through Veda Hub's bus, here the vedanet binary) in an SDL2 window, so a Mac can be
-// the other player of a PS5.
-//   gb5-mac <title folder, e.g. out/GBCE57075> [--host | --join ip[:port]] [--hub ip:port] [--sav file] [--name nick]
-// Keys: arrows, X = A, Z = B, Enter = Start, Right Shift = Select. O goes online from this moment of the game
+// GB5 for the Mac: a test build, not shipped. The PS5 title's cores (ps5/gba.c gba-core, ps5/gb.c SameBoy, picked
+// by the title's game.gba or game.gb) and its online link cable (ps5/netplay.c through Veda Hub's bus, here the
+// vedanet binary) in an SDL2 window, so a Mac can be the other player of a PS5.
+//   gb5-mac <title folder, e.g. out/GBCE57075 or out/GBAE03095> [--host | --join ip[:port]] [--hub ip:port] [--sav file] [--name nick]
+// Keys: arrows, X = A, Z = B, Enter = Start, Right Shift = Select, A = L, S = R (S starts a hosted room instead). O goes online from this moment of the game
 // (hosting with --host, joining with --join); S (host) starts once someone joined; Escape leaves online.
 // The hub: --hub, else $VEDAHUB_NET, else 127.0.0.1:8046. Other players' games are looked up in the title
 // folder's parent (out/). The save is <title folder>/mac.sav unless --sav.
@@ -16,7 +16,7 @@
 #include "core.h"
 #include "netplay.h"
 
-const struct core *core = &gb_core;
+const struct core *core = &gba_core;  // or &gb_core: main picks it by the title's ROM
 
 void say(const char *fmt, ...) {
   va_list ap;
@@ -51,7 +51,8 @@ static void save(void *m, const char *path) {
 static uint16_t keys_now(void) {
   const Uint8 *k = SDL_GetKeyboardState(NULL);
   return (uint16_t)((k[SDL_SCANCODE_X] ? 1 : 0) | (k[SDL_SCANCODE_Z] ? 2 : 0) | (k[SDL_SCANCODE_RSHIFT] ? 4 : 0) | (k[SDL_SCANCODE_RETURN] ? 8 : 0) |
-                    (k[SDL_SCANCODE_RIGHT] ? 16 : 0) | (k[SDL_SCANCODE_LEFT] ? 32 : 0) | (k[SDL_SCANCODE_UP] ? 64 : 0) | (k[SDL_SCANCODE_DOWN] ? 128 : 0));
+                    (k[SDL_SCANCODE_RIGHT] ? 16 : 0) | (k[SDL_SCANCODE_LEFT] ? 32 : 0) | (k[SDL_SCANCODE_UP] ? 64 : 0) | (k[SDL_SCANCODE_DOWN] ? 128 : 0) |
+                    (k[SDL_SCANCODE_S] ? 256 : 0) | (k[SDL_SCANCODE_A] ? 512 : 0));
 }
 
 int main(int argc, char **argv) {
@@ -71,6 +72,11 @@ int main(int argc, char **argv) {
   size_t rom_len, bios_len, sav_len;
   snprintf(path, sizeof path, "%s/%s", dir, core->rom_file);
   uint8_t *rom = slurp(path, &rom_len);
+  if (!rom) {  // not a GBA title: a Game Boy one?
+    core = &gb_core;
+    snprintf(path, sizeof path, "%s/%s", dir, core->rom_file);
+    rom = slurp(path, &rom_len);
+  }
   if (!rom) { fprintf(stderr, "no %s\n", path); return 1; }
   snprintf(path, sizeof path, "%s/bios.bin", dir);
   uint8_t *bios = slurp(path, &bios_len);
@@ -92,7 +98,7 @@ int main(int argc, char **argv) {
 
   void *solo = core->make(rom, rom_len, bios, bios_len);
   if (sav) core->load_save(solo, sav, sav_len);
-  core->colors(solo, 1);
+  if (core->colors) core->colors(solo, 1);
   uint8_t *state = NULL;  // the game as it went online
   size_t state_len = 0;
   static int16_t snd[16384];

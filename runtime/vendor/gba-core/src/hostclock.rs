@@ -47,7 +47,7 @@ const FALLBACK: Civil = Civil {
 };
 
 #[cfg(unix)]
-pub fn now_local() -> Civil {
+fn host_local() -> Civil {
     // SAFETY: `time` takes a nullable out-pointer; `localtime_r` fills a
     // caller-owned `tm` and is thread-safe (unlike `localtime`).
     unsafe {
@@ -69,7 +69,7 @@ pub fn now_local() -> Civil {
 }
 
 #[cfg(windows)]
-pub fn now_local() -> Civil {
+fn host_local() -> Civil {
     use windows_sys::Win32::System::SystemInformation::GetLocalTime;
     // SAFETY: `GetLocalTime` fills a caller-owned SYSTEMTIME; cannot fail.
     unsafe {
@@ -88,8 +88,25 @@ pub fn now_local() -> Civil {
 }
 
 #[cfg(not(any(unix, windows)))]
-pub fn now_local() -> Civil {
+fn host_local() -> Civil {
     FALLBACK
+}
+
+// gba2ps5: online play (netplay) gives every console the same clock: seconds on the `to_linear` timeline,
+// i64::MIN = off (the host's). One per process: every linked machine shares it.
+static NET_TIME: core::sync::atomic::AtomicI64 = core::sync::atomic::AtomicI64::new(i64::MIN);
+
+/// gba2ps5: fix the clock every RTC reads (online play), or `None` for the host's again.
+pub fn set_net_time(s: Option<i64>) {
+    NET_TIME.store(s.unwrap_or(i64::MIN), core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Local civil time: the host's, or online the clock every console shares.
+pub fn now_local() -> Civil {
+    match NET_TIME.load(core::sync::atomic::Ordering::Relaxed) {
+        i64::MIN => host_local(),
+        s => from_linear(s),
+    }
 }
 
 /// Civil time -> seconds on a single proleptic-Gregorian timeline. Used only

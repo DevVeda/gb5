@@ -2,6 +2,7 @@
 #![no_std]
 extern crate alloc;
 
+use core::sync::atomic::{AtomicI64, AtomicU64, Ordering::Relaxed};
 use alloc::boxed::Box;
 use core::alloc::{GlobalAlloc, Layout};
 use gba_core::machine::Machine;
@@ -15,8 +16,10 @@ extern "C" {
 struct Libc;
 unsafe impl GlobalAlloc for Libc {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        // aligned_alloc wants size to be a multiple of align
-        aligned_alloc(l.align(), (l.size() + l.align() - 1) & !(l.align() - 1))
+        // aligned_alloc wants size to be a multiple of align, and macOS (the Mac test build) an align of at least a
+        // pointer's: 16 for all
+        let a = l.align().max(16);
+        aligned_alloc(a, (l.size() + a - 1) & !(a - 1))
     }
     unsafe fn dealloc(&self, p: *mut u8, _: Layout) {
         free(p)
@@ -261,6 +264,29 @@ pub unsafe extern "C" fn gba_link_frame(l: *mut gba_core::link::Link, keys: *con
         m.bus.keys = !*keys.add(i) & 0x3ff;
     }
     l.frame();
+    if let Some(epoch) = NET_EPOCH.get() {  // online: the clock moves with the frames, the same on every console
+        let f = NET_FRAMES.fetch_add(1, Relaxed) + 1;
+        gba_core::hostclock::set_net_time(Some(epoch + (f * 280_896 / 16_777_216) as i64));
+    }
+}
+
+// Online play (netplay.c): every console's cartridge clock starts at the host's local time and counts frames.
+struct NetEpoch(AtomicI64);
+impl NetEpoch {
+    fn get(&self) -> Option<i64> {
+        match self.0.load(Relaxed) { i64::MIN => None, e => Some(e) }
+    }
+}
+static NET_EPOCH: NetEpoch = NetEpoch(AtomicI64::new(i64::MIN));
+static NET_FRAMES: AtomicU64 = AtomicU64::new(0);
+
+/// on = 1: the RTC of every machine reads `epoch` (local civil seconds) plus the linked frames run from now on;
+/// on = 0: the host's clock again.
+#[no_mangle]
+pub extern "C" fn gba_net_clock(on: i32, epoch: i64) {
+    NET_FRAMES.store(0, Relaxed);
+    NET_EPOCH.0.store(if on != 0 { epoch } else { i64::MIN }, Relaxed);
+    gba_core::hostclock::set_net_time(if on != 0 { Some(epoch) } else { None });
 }
 
 /// Framebuffer of player i (240x160 BGR555), as gba_frame returns it.

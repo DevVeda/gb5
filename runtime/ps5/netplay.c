@@ -1,5 +1,6 @@
 // Online link cable (netplay.h). GB5's own DATA messages over Veda Hub's bus, first byte the kind:
-//   'C' host's config: u64 seed, u64 epoch (the RTC's start, seconds), u8 input delay, u8 players
+//   'C' host's config: u64 seed, u64 epoch (the RTC's start, UTC seconds), u8 input delay, u8 players,
+//       i32 the host's offset from UTC (seconds: the clock GBA cartridges show is local)
 //   'I' a player's info: ROM MD5[16], boot ROM MD5[16] (zeros: none, the core's own), u32 state length
 //   'S' a piece of that player's machine state (a save state of their game as it is): u32 offset + bytes
 //   'K' keys: u32 frame, u16 keys (GBA bits)
@@ -20,7 +21,7 @@
 
 void say(const char *fmt, ...);
 
-#define NP_GAME "gb5-net-2"  // bump when these messages change: older GB5s then get "game" from the hub
+#define NP_GAME "gb5-net-3"  // bump when these messages change: older GB5s then get "game" from the hub
 #define MAXP 4
 #define RING 256              // frames of keys kept per player (the delay is far smaller)
 #define DELAY 2               // ponytail: fixed input delay, LAN; make it a room option once played over the internet
@@ -33,6 +34,7 @@ static size_t my_rom_len, my_bios_len, my_state_len;
 
 // the game being set up / played
 static uint64_t seed, epoch;
+static int32_t utc_offset;
 static int delay, have_cfg;
 struct player {
   int info;                 // 'I' arrived
@@ -128,7 +130,7 @@ static void reset(void) {
     memset(&pl[p], 0, sizeof pl[p]);
     names[p][0] = 0;
   }
-  if (core->net_clock) core->net_clock(0, 0, 0);  // back to the host's clock
+  if (core->net_clock) core->net_clock(0, 0, 0, 0);  // back to the console's clock
   state = NP_OFF, you = count = host = desync = waiting = have_cfg = 0;
   frame = sent_upto = 0;
   why[0] = room_addr[0] = 0;
@@ -212,7 +214,7 @@ static void send_info(void) {
 }
 
 static void got_config(const uint8_t *m) {
-  seed = rd64(m), epoch = rd64(m + 8), delay = m[16], count = m[17];
+  seed = rd64(m), epoch = rd64(m + 8), delay = m[16], count = m[17], utc_offset = (int32_t)rd32(m + 18);
   if (count < 2 || count > core->max_players || you >= count) { abort_all("players"); return; }
   have_cfg = 1;
   state = NP_SYNC;
@@ -229,11 +231,15 @@ static void got_config(const uint8_t *m) {
 
 void np_start(void) {
   if (state != NP_ROOM || !host || count < 2) return;
-  uint8_t m[1 + 18] = {'C'};
-  wr64(m + 1, (uint64_t)time(NULL) * 2654435761u ^ (uint64_t)clock());  // any seed: everyone uses the host's
-  wr64(m + 9, (uint64_t)time(NULL));  // the RTC starts at the host's wall clock, then counts frames
+  uint8_t m[1 + 22] = {'C'};
+  time_t now = time(NULL);
+  struct tm local;
+  localtime_r(&now, &local);
+  wr64(m + 1, (uint64_t)now * 2654435761u ^ (uint64_t)clock());  // any seed: everyone uses the host's
+  wr64(m + 9, (uint64_t)now);  // the RTC starts at the host's wall clock, then counts frames
   m[17] = DELAY;
   m[18] = (uint8_t)count;
+  wr32(m + 19, (uint32_t)(int32_t)local.tm_gmtoff);
   data(m, sizeof m);
   got_config(m + 1);
 }
@@ -282,7 +288,7 @@ static void boot(void) {
     if (!roms[p]) { snprintf(why, sizeof why, "rom:%s", who); abort_all(why); return; }
     if (memcmp(pl[p].bios_md5, zero16, 16) && !bioses[p]) { snprintf(why, sizeof why, "bios:%s", who); abort_all(why); return; }
   }
-  core->net_clock(1, seed, epoch);  // before the machines: their RAM fill and RTC come from it
+  core->net_clock(1, seed, epoch, utc_offset);  // before the machines: their RAM fill and RTC come from it
   for (int p = 0; p < count; p++) {
     ms[p] = core->make(roms[p], rom_lens[p], bioses[p], bios_lens[p]);
     if (!ms[p]) { abort_all("memory"); return; }
@@ -300,7 +306,7 @@ static void got_data(int from, const uint8_t *m, size_t n) {
   if (from < 0 || from >= MAXP || !n) return;
   struct player *p = &pl[from];
   switch (m[0]) {
-    case 'C': if (n >= 19 && from == 0 && !have_cfg) got_config(m + 1); break;
+    case 'C': if (n >= 23 && from == 0 && !have_cfg) got_config(m + 1); break;
     case 'I':
       if (n < 37 || p->info) break;
       memcpy(p->rom_md5, m + 1, 16), memcpy(p->bios_md5, m + 17, 16);

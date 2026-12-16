@@ -2,7 +2,7 @@
 
 <p align="center"><img src="assets/logo.svg" width="128" alt="GB5 logo"></p>
 
-<p align="center"><a href="https://ko-fi.com/T1K329H7HC"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a></p>
+<p align="center"><a href="https://ko-fi.com/DevVeda"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a></p>
 
 [English version](#english) · [Versión en español](#espanol)
 
@@ -12,7 +12,7 @@
 
 Turns a Game Boy Advance, Game Boy or Game Boy Color ROM into a **native PS5 title** (jailbroken console),
 with its own icon, background and name on the home screen. GBA games run on the core of
-[gba-recomp](https://github.com/JRickey/gba-recomp) (`gba-core`); Game Boy and Game Boy Color games on
+[gba-recomp](https://github.com/DevVeda/gba-recomp) (`gba-core`); Game Boy and Game Boy Color games on
 [SameBoy](https://github.com/LIJI32/SameBoy), as on a Game Boy Color (original Game Boy games get its colour
 palettes, or run on a real Game Boy with its boot ROM). They come with the features below:
 
@@ -178,7 +178,7 @@ The header says whether RetroAchievements runs in hardcore or casual.
   say), the menu opens here by itself with 2 players picked; closed, it waits until the game stops looking.
   Single-pak play (one cartridge for everyone) doesn't open it: every player needs their own game.
   Game Boy / Game Boy Color: 2 players (Red with Blue, Gold with Crystal…), any GB5 Game Boy title on the console.
-  **Online** (Game Boy / Game Boy Color, with [Veda Hub](https://github.com/DevVeda/rahub) running on both consoles):
+  **Online** (with [Veda Hub](https://github.com/DevVeda/rahub) running on every console; GBA 2-4 players, Game Boy 2):
   **Online: host a room** shows the room's address; on the other console, **Online: join** and type that IP. The host
   picks **Start**. Each console needs the other player's game installed as a GB5 title (and the same boot ROM).
   Nothing restarts: each game goes on online from where it was, and back alone from where it got online; each console
@@ -312,7 +312,7 @@ What's pending is in `TODO.md` (local, not versioned).
 
 GB5 stands on these projects. Thank you to their authors:
 
-- [gba-recomp](https://github.com/JRickey/gba-recomp) by JRickey: `gba-core` and `armv4t`, the emulation core.
+- [gba-recomp](https://github.com/JRickey/gba-recomp) by JRickey: `gba-core` and `armv4t`, the emulation core (GB5 uses its fork, [DevVeda/gba-recomp](https://github.com/DevVeda/gba-recomp)).
 - [SameBoy](https://github.com/LIJI32/SameBoy) by Lior Halphon: the Game Boy / Game Boy Color core and its free boot ROM.
 - [RGBDS](https://github.com/gbdev/rgbds): assembles SameBoy's boot ROM.
 - [PS5_Vulkan](https://github.com/mihawk-99/PS5_Vulkan): the title's CRT, platform layer and `libc.prx`.
@@ -333,7 +333,7 @@ GB5 stands on these projects. Thank you to their authors:
 - The runtime has to be GPL anyway: it links [PS5_Vulkan](https://github.com/mihawk-99/PS5_Vulkan)'s
   CRT and platform layer. `sce_module/libc.prx` is GPL-3.0-or-later too, generated from that repo's source
   (see its [`runtime/README.md`](https://github.com/mihawk-99/PS5_Vulkan/blob/main/runtime/README.md)).
-- [`gba-core` and `armv4t`](https://github.com/JRickey/gba-recomp) (the emulation core, patched): MIT / Apache-2.0.
+- [`gba-core` and `armv4t`](https://github.com/DevVeda/gba-recomp) (the emulation core, patched): MIT / Apache-2.0.
 - [SameBoy](https://github.com/LIJI32/SameBoy) (`runtime/vendor/sameboy`: its core and the assembled CGB boot ROM): Expat (MIT).
 - [rcheevos](https://github.com/RetroAchievements/rcheevos): MIT.
 - [stb](https://github.com/nothings/stb): public domain / MIT.
@@ -354,7 +354,7 @@ AI was used creating this piece of software, use at own discretion.
 
 Convierte un ROM de Game Boy Advance, Game Boy o Game Boy Color en un **título nativo de PS5** (con
 jailbreak), con su icono, su fondo y su nombre en el menú de inicio. Los juegos de GBA corren con el núcleo de
-[gba-recomp](https://github.com/JRickey/gba-recomp) (`gba-core`); los de Game Boy y Game Boy Color con
+[gba-recomp](https://github.com/DevVeda/gba-recomp) (`gba-core`); los de Game Boy y Game Boy Color con
 [SameBoy](https://github.com/LIJI32/SameBoy), como en una Game Boy Color (los de Game Boy original reciben sus
 paletas de color, o corren en una Game Boy de verdad con su boot ROM). Traen lo de abajo:
 
@@ -521,7 +521,7 @@ sigue donde lo dejaste. La cabecera dice si RetroAchievements va en hardcore o c
   durante un segundo (el Club de cable, por ejemplo), el menú se abre solo aquí con 2 jugadores elegidos; si se
   cierra, espera a que el juego deje de buscarlo. El modo de un solo cartucho no lo abre: cada jugador necesita su juego.
   Game Boy / Game Boy Color: 2 jugadores (Rojo con Azul, Oro con Cristal…), cualquier título de Game Boy de GB5 en la consola.
-  **Online** (Game Boy / Game Boy Color, con [Veda Hub](https://github.com/DevVeda/rahub) corriendo en las dos consolas):
+  **Online** (con [Veda Hub](https://github.com/DevVeda/rahub) corriendo en cada consola; GBA 2-4 jugadores, Game Boy 2):
   **Online: crear sala** muestra la dirección de la sala; en la otra consola, **Online: unirse** y escribir esa IP.
   El anfitrión elige **Empezar**. Cada consola necesita el juego del otro instalado como título de GB5 (y la misma boot
   ROM). Nada se reinicia: cada juego sigue online desde donde estaba, y vuelve a jugarse solo desde donde quedó
@@ -654,7 +654,7 @@ Lo pendiente está en `TODO.md` (local, no se versiona).
 
 GB5 se apoya en estos proyectos. Gracias a sus autores:
 
-- [gba-recomp](https://github.com/JRickey/gba-recomp) de JRickey: `gba-core` y `armv4t`, el núcleo de emulación.
+- [gba-recomp](https://github.com/JRickey/gba-recomp) de JRickey: `gba-core` y `armv4t`, el núcleo de emulación (GB5 usa su fork, [DevVeda/gba-recomp](https://github.com/DevVeda/gba-recomp)).
 - [SameBoy](https://github.com/LIJI32/SameBoy) de Lior Halphon: el núcleo de Game Boy / Game Boy Color y su boot ROM libre.
 - [RGBDS](https://github.com/gbdev/rgbds): ensambla la boot ROM de SameBoy.
 - [PS5_Vulkan](https://github.com/mihawk-99/PS5_Vulkan): el CRT, el platform layer y `libc.prx` del título.
@@ -675,7 +675,7 @@ GB5 se apoya en estos proyectos. Gracias a sus autores:
 - El runtime tiene que ser GPL de todos modos: enlaza con el CRT y el platform layer de
   [PS5_Vulkan](https://github.com/mihawk-99/PS5_Vulkan). `sce_module/libc.prx` también es GPL-3.0-or-later,
   generado desde el código de ese repo (ver su [`runtime/README.md`](https://github.com/mihawk-99/PS5_Vulkan/blob/main/runtime/README.md)).
-- [`gba-core` y `armv4t`](https://github.com/JRickey/gba-recomp) (el núcleo de emulación, parcheado): MIT / Apache-2.0.
+- [`gba-core` y `armv4t`](https://github.com/DevVeda/gba-recomp) (el núcleo de emulación, parcheado): MIT / Apache-2.0.
 - [SameBoy](https://github.com/LIJI32/SameBoy) (`runtime/vendor/sameboy`: su núcleo y la boot ROM de CGB ensamblada): Expat (MIT).
 - [rcheevos](https://github.com/RetroAchievements/rcheevos): MIT.
 - [stb](https://github.com/nothings/stb): dominio público / MIT.

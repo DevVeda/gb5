@@ -37,10 +37,10 @@ struct core {
   void (*link_free)(void *l);  // unplugs; the machines go on alone
   int (*link_seeking)(const void *m);  // 1: alone, the game is looking for the cable
   // Online play (netplay.c): the system Veda Hub's rooms match on, and on = 1 makes the machines made from now on
-  // deterministic: their random start from seed, their clock from epoch plus the frames run. on = 0: the host's
-  // clock again. NULL: no online play for this console yet.
+  // deterministic: their random start from seed, their clock from epoch (the host's, UTC seconds; utc_offset to
+  // its local time) plus the frames run. on = 0: the console's clock again. NULL: no online play for this console.
   const char *net_sys;
-  void (*net_clock)(int on, uint64_t seed, uint64_t epoch);
+  void (*net_clock)(int on, uint64_t seed, uint64_t epoch, int32_t utc_offset);
 };
 
 extern const struct core *core;  // main.c picks it from the ROM in the title

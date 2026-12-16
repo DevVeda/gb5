@@ -42,7 +42,7 @@ rc=/rt/vendor/rcheevos
 sb=/rt/vendor/sameboy  # Game Boy / Game Boy Color: libretro's source list and switches
 sb_flags="-Dtime=gb5_time -DGB_INTERNAL -DGB_DISABLE_DEBUGGER -DGB_DISABLE_REWIND -D_GNU_SOURCE -DGB_VERSION=\"${SAMEBOY_VERSION:-0.0.0}\""
 objs=()
-for src in /rt/ps5/main.c /rt/ps5/ra.c /rt/ps5/card.c /rt/ps5/menu.c /rt/ps5/cheats.c /rt/ps5/rewind.c /rt/ps5/gb.c /rt/ps5/net.c /rt/ps5/netplay.c $rc/src/*.c $rc/src/rapi/*.c $rc/src/rcheevos/*.c $rc/src/rhash/md5.c \
+for src in /rt/ps5/main.c /rt/ps5/gba.c /rt/ps5/video.c /rt/ps5/audio.c /rt/ps5/ra.c /rt/ps5/card.c /rt/ps5/menu.c /rt/ps5/cheats.c /rt/ps5/rewind.c /rt/ps5/gb.c /rt/ps5/net.c /rt/ps5/netplay.c $rc/src/*.c $rc/src/rapi/*.c $rc/src/rcheevos/*.c $rc/src/rhash/md5.c \
            $sb/Core/{gb,sgb,apu,memory,mbc,timing,display,camera,sm83_cpu,joypad,save_state,random,rumble,cheats}.c; do
     obj="$work/obj/$(basename "$(dirname "$src")")_$(basename "$src" .c).o"
     mkdir -p "$work/obj"

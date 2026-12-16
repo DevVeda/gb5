@@ -38,7 +38,8 @@ time_t gb5_time(time_t *t) {
   return v;
 }
 
-static void net_clock(int on, uint64_t seed, uint64_t epoch) {
+static void net_clock(int on, uint64_t seed, uint64_t epoch, int32_t utc_offset) {
+  (void)utc_offset;  // SameBoy keeps time_t (UTC) and works out the cartridge clock from it
   net_on = on, net_epoch = epoch, net_ticks = 0;
   if (on) GB_random_seed(seed);
 }
